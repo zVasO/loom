@@ -2811,7 +2811,7 @@ struct SessionsView: View {
             close = nil
         }
         return WorkspaceChildRow(
-            icon: "text.bubble",
+            icon: "claude",
             iconActive: !item.isDormant,
             title: isMain ? "Claude" : item.title,
             dimmed: item.isDormant,
@@ -3904,7 +3904,7 @@ struct SidebarSessionCard: View, Equatable {
                                                                         : "Show this workspace's sessions and tabs",
                                             action: onToggleCollapse)
                         }
-                        HoverIconButton(systemImage: "text.bubble",
+                        HoverIconButton(systemImage: "claude",
                                         help: "New claude session in this workspace",
                                         action: onNewClaude)
                         HoverIconButton(systemImage: "terminal",

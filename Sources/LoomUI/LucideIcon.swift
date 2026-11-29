@@ -12,6 +12,8 @@ public struct LucideIcon: View {
         case play, square, messageSquare, panelRight, pin, circleCheck, circleX
         case arrowRight, arrowLeft, menu, listFilter, moon, sun, database, circleUser
         case shield, inbox
+        /// Not Lucide: a hand-drawn spark in Lucide's stroke, evoking Claude's.
+        case claude
 
         /// The Lucide glyph standing for an SF Symbol the app used, if any.
         public init?(systemName: String) {
@@ -65,6 +67,7 @@ public struct LucideIcon: View {
             case "person.crop.circle": self = .circleUser
             case "lock.shield", "shield": self = .shield
             case "tray": self = .inbox
+            case "claude": self = .claude
             default: return nil
             }
         }
@@ -174,6 +177,13 @@ public struct LucideShape: Shape {
         case .sparkles:
             [.d("M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"),
              .d("M20 3v4"), .d("M22 5h-4"), .d("M4 17v2"), .d("M5 18H3")]
+        case .claude:
+            // Twelve rays of uneven length and slightly uneven angle around
+            // an empty heart — the spark, drawn in the set's own stroke.
+            [.d("M12 9.6 12 2.4"), .d("M13.34 10.01 16.14 5.87"), .d("M14.01 10.69 19.55 7.1"),
+             .d("M14.4 12.08 19.8 12.27"), .d("M14.12 13.13 20.65 16.6"), .d("M13.09 14.14 15.27 18.42"),
+             .d("M12 14.4 12 21.2"), .d("M10.95 14.16 8.67 18.83"), .d("M9.86 13.09 3.45 16.36"),
+             .d("M9.6 12.08 4.6 12.26"), .d("M9.96 10.73 4.37 7.23"), .d("M10.69 9.99 7.75 5.46")]
         case .gitBranch:
             [.d("M6 3v12"), .circle(18, 6, 3), .circle(6, 18, 3), .d("M18 9a9 9 0 0 1-9 9")]
         case .chevronDown: [.d("m6 9 6 6 6-6")]
