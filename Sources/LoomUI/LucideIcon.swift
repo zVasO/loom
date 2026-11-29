@@ -102,13 +102,51 @@ public struct AppIcon: View {
     }
 
     public var body: some View {
-        if let glyph = LucideIcon.Glyph(systemName: systemName) {
+        if systemName == ClaudeMascot.iconName {
+            ClaudeMascot(size: size)
+        } else if let glyph = LucideIcon.Glyph(systemName: systemName) {
             LucideIcon(glyph, size: size)
         } else {
             Image(systemName: systemName)
                 .font(.system(size: (size * 0.84).rounded(), weight: .light))
                 .frame(width: size, height: size)
         }
+    }
+}
+
+/// Claude Code's little robot, in its own colour: a filled mark, not a
+/// stroked line icon — the one icon of the app that keeps its brand hue
+/// whatever the theme. `AppIcon("claude")` draws it.
+public struct ClaudeMascot: View {
+    public static let iconName = "claude"
+    /// The mark's own orange.
+    public static let color = Color(red: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255)
+
+    let size: CGFloat
+
+    public init(size: CGFloat = 14) {
+        self.size = size
+    }
+
+    public var body: some View {
+        ClaudeMascotShape()
+            .fill(Self.color, style: FillStyle(eoFill: true))
+            .frame(width: size, height: size)
+            .accessibilityLabel("Claude Code")
+    }
+}
+
+/// The robot's outline in its 24 × 24 grid (body, arms, four legs; the eyes
+/// are holes — even-odd fill).
+public struct ClaudeMascotShape: Shape {
+    static let data = "M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z"
+
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
+        let scale = min(rect.width, rect.height) / 24
+        return SVGPathData.path(Self.data)
+            .applying(CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: rect.minX, ty: rect.minY))
     }
 }
 

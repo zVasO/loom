@@ -690,6 +690,12 @@ public final class AppModel {
             let before = sessionOrder
             sessionOrder.prune(keeping: known)
             if sessionOrder != before { saveSessionOrder() }
+            // A member whose session or workspace is gone for good leaves the map.
+            let staleMembers = workspaceMembers.filter { !known.contains($0.key) || !known.contains($0.value) }
+            if !staleMembers.isEmpty {
+                for id in staleMembers.keys { workspaceMembers.removeValue(forKey: id) }
+                saveWorkspaceMembers()
+            }
         }
         if selectedProject == nil { selectedProject = lastOpenedProject ?? projects.first?.id }
         resolveProjectRepoNames()
@@ -2461,6 +2467,100 @@ public final class AppModel {
             saveStackChildren()
             return id
         } catch {
+            startupError = String(describing: error)
+            return nil
+        }
+    }
+
+    // MARK: - Workspaces: more than one claude in a stack
+
+    /// The claude sessions opened INSIDE another session's workspace (its
+    /// worktree, its card), keyed by their own id → the workspace's parent
+    /// session. A display link, kept across launches: the member stays a
+    /// session of its own — its record, its conversation, its Resume.
+    public private(set) var workspaceMembers: [SessionID: SessionID] = {
+        let raw = (UserDefaults.standard.dictionary(forKey: "loom.workspace.members") as? [String: String]) ?? [:]
+        var members: [SessionID: SessionID] = [:]
+        for (child, parent) in raw {
+            if let c = UUID(uuidString: child), let p = UUID(uuidString: parent) {
+                members[SessionID(c)] = SessionID(p)
+            }
+        }
+        return members
+    }()
+
+    private func saveWorkspaceMembers() {
+        let raw = Dictionary(uniqueKeysWithValues: workspaceMembers.map {
+            ($0.key.rawValue.uuidString, $0.value.rawValue.uuidString)
+        })
+        UserDefaults.standard.set(raw, forKey: "loom.workspace.members")
+    }
+
+    /// The workspace a claude session was opened in, if any.
+    public func workspaceParent(of id: SessionID) -> SessionID? {
+        workspaceMembers[id]
+    }
+
+    /// The member leaves its workspace's card (archived, or its workspace gone).
+    public func forgetWorkspaceMember(_ id: SessionID) {
+        guard workspaceMembers.removeValue(forKey: id) != nil else { return }
+        saveWorkspaceMembers()
+    }
+
+    /// Another claude in the workspace's folder: same worktree, same branch,
+    /// same project — a session of its own, filed in the workspace's card.
+    /// A workspace that runs untrusted code (a PR checkout) passes the mark on.
+    @discardableResult
+    public func launchClaude(inWorkspace parent: SessionItem) async -> SessionID? {
+        guard let manager else { return nil }
+        let workspaceID = workspaceMembers[parent.id] ?? parent.id
+        let record = (try? store?.session(id: workspaceID)) ?? nil
+        let projectRecord = project(parent.projectID)
+        guard let directory = workingDirectory(worktreePath: record?.worktreePath, project: projectRecord)
+        else {
+            startupError = """
+            Could not start claude in \(parent.title): its folder is missing \
+            or its project is no longer in Loom.
+            """
+            return nil
+        }
+        let count = workspaceMembers.values.filter { $0 == workspaceID }.count + 2
+        let name = "Claude \(count)"
+        let sessionID = SessionID()
+        do {
+            let token = UUID().uuidString
+            var spec = SessionManager.SessionSpec(
+                command: adapter(for: sessionID).launchCommand(session: sessionID, initialPrompt: nil,
+                                                               hookToken: token,
+                                                               userStatusLine: userStatusLine(in: directory),
+                                                               theme: claudeTheme(for: parent.projectID)),
+                workingDirectory: directory,
+                geometry: launchGrid(forStack: workspaceID),
+                samplingInterval: .milliseconds(500),
+                hookToken: token)
+            spec.projectID = parent.projectID
+            spec.sessionID = sessionID
+            spec.title = name
+            // The workspace's worktree, as it is: nothing to create, but the
+            // record must know it is one (git panel, Resume in the same place).
+            if let path = record?.worktreePath {
+                spec.worktree = .existing(path: URL(fileURLWithPath: path), branch: record?.branch)
+            }
+            if runsUntrustedCode(workspaceID) { markRunsUntrustedCode(sessionID) }
+            let id = try await manager.launch(spec)
+            // Filed before it is listed: the sidebar never shows it as a card
+            // of its own. (Not before the launch: a reload meanwhile would
+            // prune a member it does not know yet.)
+            workspaceMembers[id] = workspaceID
+            saveWorkspaceMembers()
+            await cacheSurface(for: id)
+            tokenRegistry.register(token: token, session: id)
+            sessions.append(SessionItem(id: id, title: name, state: .starting,
+                                        projectID: parent.projectID, branch: record?.branch ?? parent.branch))
+            reloadPersistedSessions()
+            return id
+        } catch {
+            forgetWorkspaceMember(sessionID)
             startupError = String(describing: error)
             return nil
         }

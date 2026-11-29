@@ -8,7 +8,7 @@ Application macOS native qui orchestre des sessions d'agents de codage CLI : cha
 
 **Projet** :
 Un dossier local (généralement un repo Git) auquel se rattachent des sessions.
-_Avoid_ : workspace, repo (« repo » désigne le dépôt Git lui-même, pas le concept Loom)
+_Avoid_ : workspace (c'est la carte de l'onglet Sessions), repo (« repo » désigne le dépôt Git lui-même, pas le concept Loom)
 
 **Session** :
 L'unité centrale : un agent CLI exécuté dans un terminal persistant, attaché à un répertoire de travail, avec un cycle de vie et un transcript. C'est toujours la session *Loom* ; pour celle du CLI, dire « session native ».
@@ -28,6 +28,10 @@ Le terminal d'une session qui héberge le process de l'agent.
 **Terminal secondaire** :
 Un shell libre supplémentaire ouvert dans le même worktree qu'une session.
 _Avoid_ : onglet (terme UI, pas domaine)
+
+**Workspace** :
+La carte d'une session dans l'onglet Sessions : son nom, ses badges, sa branche en tête, puis une ligne par enfant — la session claude d'origine, les autres sessions claude ouvertes dans le même worktree, ses terminaux secondaires, ses navigateurs, le navigateur de l'agent, son onglet Git. L'en-tête porte, au survol, une icône par type d'enfant à ouvrir et la croix qui ferme tout le workspace ; un enfant ne porte que sa croix. Les workspaces se regroupent par dossier (projet) ou en une seule liste, et se trient à la main (glisser), par date de création ou par nom — CODE REVIEW suit le même choix.
+_Avoid_ : pile, stack (anciens noms de la carte), projet (le projet est le dossier)
 
 **Worktree** :
 Checkout Git isolé créé pour une session, sur sa propre branche. Détruit ou conservé indépendamment de la session.

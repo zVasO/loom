@@ -1782,6 +1782,28 @@ struct DraggedSession: Equatable {
     let group: String
 }
 
+/// A workspace card dragged into place — only while the list follows the
+/// user's own order: under a computed sort, a drag would move nothing visible.
+struct WorkspaceDragModifier: ViewModifier {
+    let enabled: Bool
+    let payload: String
+    let onStart: () -> Void
+    let delegate: SessionReorderDelegate
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .onDrag {
+                    onStart()
+                    return NSItemProvider(object: payload as NSString)
+                }
+                .onDrop(of: [.text], delegate: delegate)
+        } else {
+            content
+        }
+    }
+}
+
 /// Same live reorder as the projects', confined to one group: over another
 /// project's card the drop is refused and nothing moves.
 struct SessionReorderDelegate: DropDelegate {
@@ -2038,6 +2060,10 @@ struct SessionsView: View {
     /// switch reduces them all: the ids, comma-separated, kept across
     /// launches.
     @AppStorage("loom.sessions.collapsedCards") private var collapsedCardsRaw = ""
+    /// The workspaces under their project's folder, or in a single list.
+    @AppStorage("loom.sessions.grouping") private var workspaceGrouping: WorkspaceGrouping = .folder
+    /// The order of the cards in each group: the user's own, or computed.
+    @AppStorage("loom.sessions.sort") private var workspaceSort: WorkspaceSort = .manual
 
     private var collapsedCards: Set<String> {
         Set(collapsedCardsRaw.split(separator: ",").map(String.init))
@@ -2095,7 +2121,9 @@ struct SessionsView: View {
                                       onBack: onShowProject,
                                       selectedAfterReview: { selected = .session($0) },
                                       onOpenGit: {
-                                          let parent = model.stackParentID(of: sessionID)
+                                          // A claude opened in a workspace opens the workspace's Git.
+                                          let stack = model.stackParentID(of: sessionID)
+                                          let parent = model.workspaceParent(of: stack) ?? stack
                                           model.gitTabs.insert(parent)
                                           selected = .git(parent)
                                       })
@@ -2352,13 +2380,14 @@ struct SessionsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: DefaultTheme.space(14)) {
                 HStack(spacing: DefaultTheme.space(6)) {
-                    Text("SESSIONS")
+                    Text("WORKSPACES")
                         .themeFont(size: 10.5, weight: .medium, design: .monospaced, kerning: 0.53)
                         .foregroundStyle(DefaultTheme.mutedText)
                     Spacer()
+                    sortMenu
                     HoverIconButton(systemImage: compactSessions ? "rectangle.grid.1x2" : "list.bullet",
-                                    help: compactSessions ? "Show each session's branch, state and tabs"
-                                                          : "Compact: one line per session, its title only") {
+                                    help: compactSessions ? "Show each workspace's sessions and tabs"
+                                                          : "Compact: one line per workspace, its title only") {
                         compactSessions.toggle()
                     }
                 }
@@ -2371,6 +2400,11 @@ struct SessionsView: View {
                     }
                 }
                 let dormant = model.dormantSessions
+                // The claude sessions opened inside a workspace are filed in
+                // its card — as long as that workspace is still listed.
+                let listed = Set(model.sessions.map(\.id) + dormant.map(\.id))
+                let memberOf = model.workspaceMembers.filter { listed.contains($0.key) && listed.contains($0.value) }
+                let members = workspaceMemberItems(memberOf, dormant: dormant)
                 // Filed apart only when the user wants it; a terminal follows
                 // its parent session wherever that one is shown.
                 let reviewIDs = groupReviews ? model.codeReviewSessionIDs : []
@@ -2386,22 +2420,37 @@ struct SessionsView: View {
                 }
                 let createdAt = Dictionary(model.allRecords.map { ($0.id, $0.createdAt) }) { first, _ in first }
                 let byProject = Dictionary(uniqueKeysWithValues: model.projects.map {
-                    ($0.id, stackItems(for: $0.id, dormant: dormant, createdAt: createdAt))
+                    ($0.id, stackItems(for: $0.id, dormant: dormant, excluding: memberOf))
                 })
-                ForEach(model.projects, id: \.id) { project in
-                    let items = (byProject[project.id] ?? []).filter { !isReview($0) && !isWorkflow($0) }
-                    if !items.isEmpty {
-                        group(project.name.uppercased(), projectID: project.id,
-                              key: Self.groupKey(project.id)) {
-                            projectStacks(items: items, group: Self.groupKey(project.id))
+                let allOrphans = stackItems(for: nil, dormant: dormant, excluding: memberOf)
+                switch workspaceGrouping {
+                case .folder:
+                    ForEach(model.projects, id: \.id) { project in
+                        let items = sortedStacks((byProject[project.id] ?? []).filter { !isReview($0) && !isWorkflow($0) },
+                                                 createdAt: createdAt)
+                        if !items.isEmpty {
+                            group(project.name.uppercased(), projectID: project.id,
+                                  key: Self.groupKey(project.id)) {
+                                projectStacks(items: items, group: Self.groupKey(project.id), members: members)
+                            }
                         }
                     }
-                }
-                let allOrphans = stackItems(for: nil, dormant: dormant, createdAt: createdAt)
-                let orphans = allOrphans.filter { !isWorkflow($0) }
-                if !orphans.isEmpty {
-                    group("NO PROJECT", projectID: nil, key: Self.groupKey(nil)) {
-                        projectStacks(items: orphans, group: Self.groupKey(nil))
+                    let orphans = sortedStacks(allOrphans.filter { !isWorkflow($0) }, createdAt: createdAt)
+                    if !orphans.isEmpty {
+                        group("NO PROJECT", projectID: nil, key: Self.groupKey(nil)) {
+                            projectStacks(items: orphans, group: Self.groupKey(nil), members: members)
+                        }
+                    }
+                case .flat:
+                    // One list, every project mixed: each card names its own.
+                    let all = sortedStacks(
+                        (model.projects.flatMap { byProject[$0.id] ?? [] } + allOrphans)
+                            .filter { !isReview($0) && !isWorkflow($0) },
+                        createdAt: createdAt)
+                    if !all.isEmpty {
+                        VStack(alignment: .leading, spacing: DefaultTheme.space(compactSessions ? 3 : 6)) {
+                            projectStacks(items: all, group: "all", members: members)
+                        }
                     }
                 }
                 let reviewGroups = model.projects.compactMap { project -> ReviewGroup? in
@@ -2409,12 +2458,12 @@ struct SessionsView: View {
                     return items.isEmpty ? nil : ReviewGroup(project: project, items: items)
                 }
                 if !reviewGroups.isEmpty {
-                    codeReviewSection(reviewGroups)
+                    codeReviewSection(reviewGroups, createdAt: createdAt, members: members)
                 }
                 let workflowItems = (byProject.values.flatMap { $0 } + allOrphans).filter(isWorkflow)
                 let workflowGroups = Self.workflowGroups(runGroups, items: workflowItems)
                 if !workflowGroups.isEmpty {
-                    workflowsSection(workflowGroups)
+                    workflowsSection(workflowGroups, members: members)
                 }
             }
             .padding(DefaultTheme.space(12))
@@ -2433,21 +2482,80 @@ struct SessionsView: View {
         }
     }
 
+    /// Group by folder or not, and the order of the cards — CODE REVIEW
+    /// follows the same choice as the projects.
+    private var sortMenu: some View {
+        Menu {
+            Picker("Group by", selection: $workspaceGrouping) {
+                Text("Folder").tag(WorkspaceGrouping.folder)
+                Text("None").tag(WorkspaceGrouping.flat)
+            }
+            .pickerStyle(.inline)
+            Picker("Sort by", selection: $workspaceSort) {
+                Text("Manual (drag to reorder)").tag(WorkspaceSort.manual)
+                Text("Creation date — newest first").tag(WorkspaceSort.newest)
+                Text("Creation date — oldest first").tag(WorkspaceSort.oldest)
+                Text("Name").tag(WorkspaceSort.name)
+            }
+            .pickerStyle(.inline)
+        } label: {
+            AppIcon("line.3.horizontal.decrease", size: 12)
+                .foregroundStyle(DefaultTheme.secondaryText)
+                .frame(width: 16, height: 16)
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("Group and sort the workspaces")
+    }
+
+    /// The claude sessions opened in each workspace, live or dormant, by
+    /// the workspace's id — in the order they were opened.
+    private func workspaceMemberItems(_ memberOf: [SessionID: SessionID],
+                                      dormant: [SessionRecord]) -> [SessionID: [AppModel.SessionItem]] {
+        guard !memberOf.isEmpty else { return [:] }
+        let live = model.sessions.filter { memberOf[$0.id] != nil }
+        let asleep = dormant.filter { memberOf[$0.id] != nil }.map { record in
+            AppModel.SessionItem(id: record.id, title: record.title, state: record.state,
+                                 projectID: record.projectID, branch: record.branch,
+                                 parentID: nil, isShell: false, isDormant: true,
+                                 badges: record.badges,
+                                 nativeSessionID: record.nativeSessionID)
+        }
+        let createdAt = Dictionary(model.allRecords.map { ($0.id, $0.createdAt) }) { first, _ in first }
+        let items = (live + asleep).sorted {
+            (createdAt[$0.id] ?? .distantFuture) < (createdAt[$1.id] ?? .distantFuture)
+        }
+        return Dictionary(grouping: items) { memberOf[$0.id] ?? $0.id }
+    }
+
+    /// The cards in the order the sort menu asks for.
+    private func sortedStacks(_ items: [AppModel.SessionItem],
+                              createdAt: [SessionID: Date]) -> [AppModel.SessionItem] {
+        workspaceSort.sorted(items, manual: model.sessionOrder, id: \.id,
+                             createdAt: { createdAt[$0.id] ?? .distantFuture },
+                             title: \.title)
+    }
+
     /// Live + inactive (closed but not destroyed): the project's complete
     /// stack, name and tabs remembered — only claude sessions with no
     /// conversation at all are excluded (filtered upstream, in the model).
     /// `dormant`: the model's dormant sessions, computed ONCE by the caller for
     /// the whole sidebar — the filter over every record per live session used
     /// to run once per project group, six times a pass.
+    /// `excluding`: the claude sessions filed in another workspace's card.
+    /// Unsorted: `sortedStacks` orders each list as it is shown.
     private func stackItems(for projectID: ProjectID?,
                             dormant: [SessionRecord],
-                            createdAt: [SessionID: Date] = [:]) -> [AppModel.SessionItem] {
+                            excluding members: [SessionID: SessionID] = [:]) -> [AppModel.SessionItem] {
         let live = model.sessions.filter {
-            projectID != nil ? $0.projectID == projectID : model.project($0.projectID) == nil
+            members[$0.id] == nil
+                && (projectID != nil ? $0.projectID == projectID : model.project($0.projectID) == nil)
         }
         let dormant = dormant
-            .filter { projectID != nil ? $0.projectID == projectID
-                                       : model.project($0.projectID) == nil }
+            .filter { members[$0.id] == nil
+                && (projectID != nil ? $0.projectID == projectID : model.project($0.projectID) == nil) }
             .map { record in
                 AppModel.SessionItem(id: record.id, title: record.title, state: record.state,
                                      projectID: record.projectID, branch: record.branch,
@@ -2455,20 +2563,18 @@ struct SessionsView: View {
                                      badges: record.badges,
                                      nativeSessionID: record.nativeSessionID)
             }
-        // The user's order, dragged into place; the cards never placed on
-        // top, newest first — by creation date, which a restart leaves alone
-        // (live and dormant swap at every launch: that order could not hold).
-        return model.sessionOrder.sorted(live + dormant, id: \.id) { item in
-            createdAt[item.id] ?? .distantFuture
-        }
+        return live + dormant
     }
 
-    /// The reference's stack: the session and its children (terminals, webs)
-    /// form ONE joined block; each stack is separated from the next.
+    /// The workspaces: each session and its children (claude sessions
+    /// opened in it, terminals, webs, Git) form ONE joined block; each
+    /// workspace is separated from the next.
     /// `group`: the sidebar group the cards are shown in (`groupKey`) — a
     /// card dragged over another group's is refused, it never leaves its own.
+    /// `members`: the claude sessions opened in each workspace, by its id.
     @ViewBuilder
-    private func projectStacks(items: [AppModel.SessionItem], group: String) -> some View {
+    private func projectStacks(items: [AppModel.SessionItem], group: String,
+                               members: [SessionID: [AppModel.SessionItem]]) -> some View {
         // Grouped once by parent instead of rescanning all three lists per
         // stack: the sidebar rebuilds on every session update.
         let childrenByParent = Dictionary(grouping: items, by: \.parentID)
@@ -2476,65 +2582,71 @@ struct SessionsView: View {
         let panesByParent = Dictionary(grouping: model.browserPanes, by: \.parentID)
         let stacks = items.filter { !$0.isShell }
         let visible = stacks.map(\.id)
+        let canDrag = workspaceSort.allowsDragging
         ForEach(stacks) { item in
             sessionStack(item,
+                         members: members[item.id] ?? [],
                          shells: childrenByParent[item.id] ?? [],
                          dormantShells: dormantByParent[item.id] ?? [],
                          panes: panesByParent[item.id] ?? [])
                 .opacity(draggedSession?.id == item.id ? 0.35 : 1)
-                .onDrag {
-                    draggedSession = DraggedSession(id: item.id, group: group)
-                    // The drag can end anywhere, dropped or cancelled: the
-                    // card's opacity must come back whatever happened.
-                    DragEndWatch.start { draggedSession = nil }
-                    return NSItemProvider(object: "loom-session:\(item.id.rawValue.uuidString)" as NSString)
-                }
-                .onDrop(of: [.text], delegate: SessionReorderDelegate(
-                    target: item.id, group: group, dragged: $draggedSession,
-                    move: { dragged in
-                        withAnimation(.hover) {
-                            model.moveSession(dragged, onto: item.id, within: visible)
-                        }
-                    }))
+                .modifier(WorkspaceDragModifier(
+                    enabled: canDrag,
+                    payload: "loom-session:\(item.id.rawValue.uuidString)",
+                    onStart: {
+                        draggedSession = DraggedSession(id: item.id, group: group)
+                        // The drag can end anywhere, dropped or cancelled: the
+                        // card's opacity must come back whatever happened.
+                        DragEndWatch.start { draggedSession = nil }
+                    },
+                    delegate: SessionReorderDelegate(
+                        target: item.id, group: group, dragged: $draggedSession,
+                        move: { dragged in
+                            withAnimation(.hover) {
+                                model.moveSession(dragged, onto: item.id, within: visible)
+                            }
+                        })))
         }
     }
 
     private func sessionStack(_ item: AppModel.SessionItem,
+                              members: [AppModel.SessionItem],
                               shells: [AppModel.SessionItem],
                               dormantShells: [AppModel.DormantShell],
                               panes: [AppModel.BrowserPane]) -> some View {
-        // Compact, the line stands for the whole stack: it is the selected
-        // one whichever of its tabs the detail shows.
+        // Compact, the line stands for the whole workspace: it is the selected
+        // one whichever of its children the detail shows.
         let ownSelected = selected == .session(item.id)
+        let memberSelected = members.contains { selected == .session($0.id) || selected == .agentBrowser($0.id) }
         let shellSelected = shells.contains { selected == .session($0.id) }
         let paneSelected = panes.contains { selected == .webPane($0.id) }
         let agentSelected = selected == .agentBrowser(item.id)
         let gitSelected = selected == .git(item.id)
-        let childSelected = shellSelected || paneSelected || agentSelected || gitSelected
+        let anySelected = ownSelected || memberSelected || shellSelected || paneSelected
+            || agentSelected || gitSelected
         // Reduced by the list's switch, or this card alone.
         let ownCollapse = collapsedCards.contains(item.id.rawValue.uuidString)
         let compact = compactSessions || ownCollapse
-        let cardSelected = ownSelected || (compact && childSelected)
+        let cardSelected = compact && anySelected
         let radius = DefaultTheme.radius(compact ? 6 : 10)
+        let childCount = 1 + members.count + shells.count + dormantShells.count + panes.count
+            + (model.hasAgentBrowser(item.id) ? 1 : 0) + (model.gitTabs.contains(item.id) ? 1 : 0)
         return VStack(spacing: 0) {
             SidebarSessionCard(
                 model: model,
                 item: item,
-                childCount: shells.count + dormantShells.count + panes.count,
+                childCount: childCount,
                 isSelected: cardSelected,
                 agentBrowsing: model.agentBrowsers[item.id]?.activity?.isRunning == true,
                 compact: compact,
+                projectName: workspaceGrouping == .folder ? nil : model.project(item.projectID)?.name,
                 // The list's switch rules them all: no card of its own then.
                 collapse: compactSessions ? nil : (ownCollapse ? .expand : .collapse),
                 onToggleCollapse: { toggleCollapsed(item.id) },
-                onSelect: {
-                    if item.isDormant {
-                        Task {
-                            await model.resumeDormant(item.id)
-                            selected = .session(item.id)
-                        }
-                    } else {
-                        selected = .session(item.id)
+                onSelect: { selectClaude(item) },
+                onNewClaude: {
+                    Task {
+                        if let id = await model.launchClaude(inWorkspace: item) { selected = .session(id) }
                     }
                 },
                 onNewTerminal: {
@@ -2546,40 +2658,62 @@ struct SessionsView: View {
                     let pane = model.openBrowserPane(for: item.id)
                     selected = .webPane(pane)
                 },
+                onOpenGit: {
+                    // A Git tab lives as long as its session: a stopped
+                    // workspace is resumed first.
+                    Task {
+                        if item.isDormant { await model.resumeDormant(item.id) }
+                        model.gitTabs.insert(item.id)
+                        selected = .git(item.id)
+                    }
+                },
                 onRename: {
                     renameText = item.title
                     renameTarget = item.id
                 },
-                onArchive: { Task { await model.archiveSession(item.id) } },
+                onArchive: {
+                    Task {
+                        for member in members {
+                            await model.archiveSession(member.id)
+                            model.forgetWorkspaceMember(member.id)
+                        }
+                        await model.archiveSession(item.id)
+                    }
+                },
                 onClose: {
-                    pendingClose = item.isDormant
-                        ? PendingClose(message: "“\(item.title)” leaves this stack and moves to RECENT, where a click resumes it.") {
-                            Task { await model.archiveSession(item.id) }
-                        }
-                        : PendingClose(message: "claude will be stopped cleanly, then “\(item.title)” moves to RECENT, where a click resumes it.") {
-                            Task { await model.stopSession(item.id) }
-                        }
+                    confirmCloseWorkspace(item, members: members, shells: shells,
+                                          dormantShells: dormantShells, panes: panes)
                 })
                 .equatable()
                 .stackChrome(isSelected: cardSelected)
-            // Individual tabs live in the HORIZONTAL bar: the vertical
-            // stack only shows one group row per type — and none at all
-            // when the sessions are reduced to their title.
+            // One row per child — none at all when the workspace is reduced
+            // to its title. Terminals and browsers keep one row per type:
+            // their tabs live in the horizontal bar.
             if !compact {
+                Divider().overlay(DefaultTheme.cardBorder)
+                claudeRow(item, isMain: true)
+                    .stackChrome(isSelected: ownSelected)
+                ForEach(members) { member in
+                    Divider().overlay(DefaultTheme.cardBorder)
+                    claudeRow(member, isMain: false)
+                        .stackChrome(isSelected: selected == .session(member.id))
+                }
                 if !shells.isEmpty || !dormantShells.isEmpty {
                     Divider().overlay(DefaultTheme.cardBorder)
                     terminalGroupRow(parent: item, shells: shells, dormants: dormantShells)
-                        .stackChrome(isSelected: shells.contains { selected == .session($0.id) })
+                        .stackChrome(isSelected: shellSelected)
                 }
                 if !panes.isEmpty {
                     Divider().overlay(DefaultTheme.cardBorder)
                     webGroupRow(parent: item, panes: panes)
-                        .stackChrome(isSelected: panes.contains { selected == .webPane($0.id) })
+                        .stackChrome(isSelected: paneSelected)
                 }
-                if !item.isShell, model.hasAgentBrowser(item.id) {
-                    Divider().overlay(DefaultTheme.cardBorder)
-                    agentBrowserRow(parent: item)
-                        .stackChrome(isSelected: selected == .agentBrowser(item.id))
+                ForEach([item] + members) { owner in
+                    if model.hasAgentBrowser(owner.id) {
+                        Divider().overlay(DefaultTheme.cardBorder)
+                        agentBrowserRow(parent: owner, showsOwner: !members.isEmpty)
+                            .stackChrome(isSelected: selected == .agentBrowser(owner.id))
+                    }
                 }
                 if model.gitTabs.contains(item.id) {
                     Divider().overlay(DefaultTheme.cardBorder)
@@ -2595,177 +2729,204 @@ struct SessionsView: View {
         // a hard shadow welded each one to the next.
     }
 
-    /// SES-04: THE stack's terminal group — a single row, the tab detail
-    /// lives in the horizontal bar.
+    /// Shows a claude session of a workspace — resumed first when it is dormant.
+    private func selectClaude(_ item: AppModel.SessionItem) {
+        if item.isDormant {
+            Task {
+                await model.resumeDormant(item.id)
+                selected = .session(item.id)
+            }
+        } else {
+            selected = .session(item.id)
+        }
+    }
+
+    /// The workspace's cross: every process in it stops — its claude
+    /// sessions and terminals; a workspace already stopped is archived with
+    /// its claude sessions, its remembered terminals and browsers forgotten.
+    private func confirmCloseWorkspace(_ item: AppModel.SessionItem,
+                                       members: [AppModel.SessionItem],
+                                       shells: [AppModel.SessionItem],
+                                       dormantShells: [AppModel.DormantShell],
+                                       panes: [AppModel.BrowserPane]) {
+        let liveMembers = members.filter { !$0.isDormant }
+        let claudeCount = (item.isDormant ? 0 : 1) + liveMembers.count
+        if claudeCount == 0 && shells.isEmpty {
+            pendingClose = PendingClose(
+                message: "“\(item.title)” leaves the sidebar and moves to RECENT, where a click resumes it. Its remembered terminals and browsers are forgotten.") {
+                for dormant in dormantShells { model.forgetDormantShell(dormant) }
+                for pane in panes {
+                    if selected == .webPane(pane.id) { selected = nil }
+                    model.closeBrowserPane(pane.id)
+                }
+                model.gitTabs.remove(item.id)
+                Task {
+                    for member in members {
+                        await model.archiveSession(member.id)
+                        model.forgetWorkspaceMember(member.id)
+                    }
+                    await model.archiveSession(item.id)
+                }
+            }
+            return
+        }
+        var stopped: [String] = []
+        if claudeCount > 0 { stopped.append(claudeCount > 1 ? "its \(claudeCount) claude sessions" : "claude") }
+        if !shells.isEmpty { stopped.append(shells.count > 1 ? "its \(shells.count) terminals" : "its terminal") }
+        let what = stopped.joined(separator: " and ")
+        let subject = what.prefix(1).uppercased() + what.dropFirst()
+        pendingClose = PendingClose(
+            message: "\(subject) will be stopped cleanly; “\(item.title)” stays in the sidebar, where a click resumes it.") {
+            Task {
+                for shell in shells { await model.stopSession(shell.id) }
+                for member in liveMembers { await model.stopSession(member.id) }
+                if !item.isDormant { await model.stopSession(item.id) }
+            }
+        }
+    }
+
+    /// A claude session of the workspace: the one it was born with, or one
+    /// opened in it since. Its cross stops it; one already stopped that was
+    /// opened in the workspace leaves it (archived).
+    private func claudeRow(_ item: AppModel.SessionItem, isMain: Bool) -> some View {
+        let close: (() -> Void)?
+        if !item.isDormant {
+            close = {
+                pendingClose = PendingClose(
+                    message: "claude will be stopped cleanly; “\(isMain ? "Claude" : item.title)” stays in the workspace, where a click resumes it.") {
+                    Task { await model.stopSession(item.id) }
+                }
+            }
+        } else if !isMain {
+            close = {
+                pendingClose = PendingClose(
+                    message: "“\(item.title)” leaves the workspace and moves to RECENT.") {
+                    Task {
+                        await model.archiveSession(item.id)
+                        model.forgetWorkspaceMember(item.id)
+                    }
+                }
+            }
+        } else {
+            close = nil
+        }
+        return WorkspaceChildRow(
+            icon: "claude",
+            iconActive: !item.isDormant,
+            title: isMain ? "Claude" : item.title,
+            dimmed: item.isDormant,
+            detail: DefaultTheme.label(for: item.state),
+            detailColor: DefaultTheme.badgeColor(for: item.state),
+            onSelect: { selectClaude(item) },
+            onClose: close)
+        .contextMenu {
+            Button("Open") { selectClaude(item) }
+            if !isMain {
+                Button("Rename…") {
+                    renameText = item.title
+                    renameTarget = item.id
+                }
+                Button("Archive") {
+                    Task {
+                        await model.archiveSession(item.id)
+                        model.forgetWorkspaceMember(item.id)
+                    }
+                }
+            }
+        }
+        .help(isMain ? "The workspace's claude session" : "A claude session opened in this workspace")
+    }
+
+    /// SES-04: THE workspace's terminal group — a single row, the tab
+    /// detail lives in the horizontal bar.
     private func terminalGroupRow(parent: AppModel.SessionItem,
                                   shells: [AppModel.SessionItem],
                                   dormants: [AppModel.DormantShell]) -> some View {
         let count = shells.count + dormants.count
-        return HStack(spacing: DefaultTheme.space(8)) {
-            AppIcon("terminal", size: 13)
-                .foregroundStyle(shells.isEmpty ? DefaultTheme.mutedText : DefaultTheme.accentInk)
-            VStack(alignment: .leading, spacing: DefaultTheme.space(2)) {
-                HStack(spacing: DefaultTheme.space(6)) {
-                    Text(count > 1 ? "Terminals" : (shells.first?.title ?? dormants.first?.title ?? "Terminal"))
-                        .themeFont(size: 12, weight: .medium)
-                        .foregroundStyle(shells.isEmpty ? DefaultTheme.secondaryText
-                                                        : DefaultTheme.primaryText)
-                    if count > 1 {
-                        Text("\(count)")
-                            .themeFont(size: 10, weight: .semibold, design: .monospaced)
-                            .foregroundStyle(DefaultTheme.secondaryText)
-                            .padding(.horizontal, DefaultTheme.space(5)).padding(.vertical, DefaultTheme.space(1))
-                            .background(DefaultTheme.surfaceRaised, in: Capsule())
+        return WorkspaceChildRow(
+            icon: "terminal",
+            iconActive: !shells.isEmpty,
+            title: count > 1 ? "Terminals" : (shells.first?.title ?? dormants.first?.title ?? "Terminal"),
+            dimmed: shells.isEmpty,
+            count: count,
+            onSelect: {
+                if let first = shells.first {
+                    selected = .session(first.id)
+                } else if let dormant = dormants.first {
+                    Task {
+                        if let id = await model.reopenDormantShell(dormant) {
+                            selected = .session(id)
+                        }
                     }
                 }
-                Label(parent.title, systemImage: "link")
-                    .themeFont(size: 10)
-                    .foregroundStyle(DefaultTheme.mutedText)
-                    .lineLimit(1)
-            }
-            Spacer()
-        }
-        .padding(DefaultTheme.space(10))
-        .contentShape(Rectangle())
-        .hoverSurface(0.6)
-        .stackQuickActions(
-            onNewTerminal: { Task { await model.launchShell(for: parent) } },
-            onOpenBrowser: { selected = .webPane(model.openBrowserPane(for: parent.id)) },
+            },
             onClose: {
                 pendingClose = PendingClose(
-                    message: count > 1 ? "The stack's \(count) terminals will be closed."
-                                       : "The stack's terminal will be closed.") {
+                    message: count > 1 ? "The workspace's \(count) terminals will be closed."
+                                       : "The workspace's terminal will be closed.") {
                     Task {
                         for shell in shells { await model.stopSession(shell.id) }
                         for dormant in dormants { model.forgetDormantShell(dormant) }
                     }
                 }
             })
-        .onTapGesture {
-            if let first = shells.first {
-                selected = .session(first.id)
-            } else if let dormant = dormants.first {
-                Task {
-                    if let id = await model.reopenDormantShell(dormant) {
-                        selected = .session(id)
-                    }
-                }
-            }
-        }
     }
 
-    /// WEB-03: THE stack's browser group — same principle.
+    /// WEB-03: THE workspace's browser group — same principle.
     private func webGroupRow(parent: AppModel.SessionItem,
                              panes: [AppModel.BrowserPane]) -> some View {
-        HStack(spacing: DefaultTheme.space(8)) {
-            AppIcon("globe", size: 13)
-                .foregroundStyle(DefaultTheme.accentInk)
-            VStack(alignment: .leading, spacing: DefaultTheme.space(2)) {
-                HStack(spacing: DefaultTheme.space(6)) {
-                    Text(panes.count > 1 ? "Web" : (panes.first?.title ?? "Web"))
-                        .themeFont(size: 12, weight: .medium)
-                        .foregroundStyle(DefaultTheme.primaryText)
-                    if panes.count > 1 {
-                        Text("\(panes.count)")
-                            .themeFont(size: 10, weight: .semibold, design: .monospaced)
-                            .foregroundStyle(DefaultTheme.secondaryText)
-                            .padding(.horizontal, DefaultTheme.space(5)).padding(.vertical, DefaultTheme.space(1))
-                            .background(DefaultTheme.surfaceRaised, in: Capsule())
-                    }
-                }
-                Label(parent.title, systemImage: "link")
-                    .themeFont(size: 10)
-                    .foregroundStyle(DefaultTheme.mutedText)
-                    .lineLimit(1)
-            }
-            Spacer()
-        }
-        .padding(DefaultTheme.space(10))
-        .contentShape(Rectangle())
-        .hoverSurface(0.6)
-        .stackQuickActions(
-            onNewTerminal: { Task { await model.launchShell(for: parent) } },
-            onOpenBrowser: { selected = .webPane(model.openBrowserPane(for: parent.id)) },
+        WorkspaceChildRow(
+            icon: "globe",
+            title: panes.count > 1 ? "Web" : (panes.first?.title ?? "Web"),
+            count: panes.count,
+            onSelect: {
+                if let first = panes.first { selected = .webPane(first.id) }
+            },
             onClose: {
                 pendingClose = PendingClose(
-                    message: panes.count > 1 ? "The stack's \(panes.count) browsers will be closed — tabs lost."
-                                             : "The stack's browser will be closed — tabs lost.") {
+                    message: panes.count > 1 ? "The workspace's \(panes.count) browsers will be closed — tabs lost."
+                                             : "The workspace's browser will be closed — tabs lost.") {
                     for pane in panes {
                         if selected == .webPane(pane.id) { selected = nil }
                         model.closeBrowserPane(pane.id)
                     }
                 }
             })
-        .onTapGesture {
-            if let first = panes.first { selected = .webPane(first.id) }
-        }
     }
 
-    /// The session's Git tab in its stack.
+    /// The workspace's Git tab.
     private func gitRow(parent: AppModel.SessionItem) -> some View {
-        HStack(spacing: DefaultTheme.space(8)) {
-            AppIcon("arrow.triangle.branch", size: 13)
-                .foregroundStyle(DefaultTheme.accentInk)
-            VStack(alignment: .leading, spacing: DefaultTheme.space(2)) {
-                Text("Git")
-                    .themeFont(size: 12, weight: .medium)
-                    .foregroundStyle(DefaultTheme.primaryText)
-                Label(parent.title, systemImage: "link")
-                    .themeFont(size: 10)
-                    .foregroundStyle(DefaultTheme.mutedText)
-                    .lineLimit(1)
-            }
-            Spacer()
-        }
-        .padding(DefaultTheme.space(10))
-        .contentShape(Rectangle())
-        .hoverSurface(0.6)
-        .stackQuickActions(onClose: {
-            model.gitTabs.remove(parent.id)
-            if selected == .git(parent.id) { selected = .session(parent.id) }
-        })
-        .onTapGesture { selected = .git(parent.id) }
-        .help("Changes, history and diffs of this session's repository")
+        WorkspaceChildRow(
+            icon: "arrow.triangle.branch",
+            title: "Git",
+            detail: parent.branch,
+            onSelect: { selected = .git(parent.id) },
+            onClose: {
+                model.gitTabs.remove(parent.id)
+                if selected == .git(parent.id) { selected = .session(parent.id) }
+            })
+        .help("Changes, history and diffs of this workspace's repository")
     }
 
-    /// The agent's own browser (ADR-0014) in its stack: its pages, what it
-    /// is doing; a click shows it as a tab of the stack.
-    private func agentBrowserRow(parent: AppModel.SessionItem) -> some View {
+    /// A claude session's own browser (ADR-0014) in its workspace: its
+    /// pages, what it is doing; a click shows it as a tab. `showsOwner`:
+    /// the workspace runs more than one claude — say whose it is.
+    private func agentBrowserRow(parent: AppModel.SessionItem, showsOwner: Bool = false) -> some View {
         let browser = model.agentBrowsers[parent.id]
         let running = browser?.activity?.isRunning == true
         let pages = model.agentBrowserPageCount(parent.id)
-        return HStack(spacing: DefaultTheme.space(8)) {
-            AppIcon("sparkles", size: 13)
-                .foregroundStyle(DefaultTheme.accentInk)
-                .symbolEffect(.pulse, isActive: running)
-            VStack(alignment: .leading, spacing: DefaultTheme.space(2)) {
-                Text("Agent browser")
-                    .themeFont(size: 12, weight: .medium)
-                    .foregroundStyle(DefaultTheme.primaryText)
-                Label(parent.title, systemImage: "link")
-                    .themeFont(size: 10)
-                    .foregroundStyle(DefaultTheme.mutedText)
-                    .lineLimit(1)
-                if running, let summary = browser?.activity?.summary, !summary.isEmpty {
-                    Text(summary)
-                        .themeFont(size: 10)
-                        .foregroundStyle(DefaultTheme.badgeColor(for: .working))
-                        .lineLimit(1)
-                } else if pages > 0 {
-                    Text("\(pages) page\(pages > 1 ? "s" : "")")
-                        .themeFont(size: 10, design: .monospaced)
-                        .foregroundStyle(DefaultTheme.secondaryText)
-                }
-            }
-            Spacer()
-        }
-        .padding(DefaultTheme.space(10))
-        .contentShape(Rectangle())
-        .hoverSurface(0.6)
-        // The cross on hover, like every other row of the stack — with the
-        // same confirmation as Close in the menu: its pages are lost.
-        .stackQuickActions(onClose: { confirmCloseAgentBrowser(parent.id) })
-        .onTapGesture { selected = .agentBrowser(parent.id) }
+        let summary = running ? browser?.activity?.summary : nil
+        return WorkspaceChildRow(
+            icon: "sparkles",
+            pulsing: running,
+            title: showsOwner ? "Agent browser · \(parent.title)" : "Agent browser",
+            detail: summary?.isEmpty == false ? summary
+                : (pages > 0 ? "\(pages) page\(pages > 1 ? "s" : "")" : nil),
+            detailColor: summary?.isEmpty == false ? DefaultTheme.badgeColor(for: .working) : nil,
+            onSelect: { selected = .agentBrowser(parent.id) },
+            // The cross, like every other child — with the same confirmation
+            // as Close in the menu: its pages are lost.
+            onClose: { confirmCloseAgentBrowser(parent.id) })
         .contextMenu {
             Button("Open as a tab") { selected = .agentBrowser(parent.id) }
             Button("Show beside the terminal") {
@@ -2907,7 +3068,8 @@ struct SessionsView: View {
 
     /// The sessions of workflow runs, below a separator: one fold for the
     /// section, one group per run.
-    private func workflowsSection(_ groups: [WorkflowGroup]) -> some View {
+    private func workflowsSection(_ groups: [WorkflowGroup],
+                                  members: [SessionID: [AppModel.SessionItem]]) -> some View {
         let count = groups.reduce(0) { $0 + $1.items.filter { !$0.isShell }.count }
         return VStack(alignment: .leading, spacing: DefaultTheme.space(10)) {
             Divider().overlay(DefaultTheme.cardBorder)
@@ -2943,7 +3105,8 @@ struct SessionsView: View {
                 ForEach(groups) { run in
                     group((run.isActive ? "● " : "") + run.title.uppercased(), projectID: nil,
                           key: "workflow:" + run.id.uuidString) {
-                        projectStacks(items: run.items, group: "workflow:" + run.id.uuidString)
+                        projectStacks(items: run.items, group: "workflow:" + run.id.uuidString,
+                                      members: members)
                     }
                 }
             }
@@ -2951,8 +3114,10 @@ struct SessionsView: View {
     }
 
     /// The sessions born in the PR tab, below a separator: one fold for the
-    /// whole section, then one group per project, as above.
-    private func codeReviewSection(_ groups: [ReviewGroup]) -> some View {
+    /// whole section, then the same workspaces as above, grouped and sorted
+    /// by the same menu — one group per project, or a single list.
+    private func codeReviewSection(_ groups: [ReviewGroup], createdAt: [SessionID: Date],
+                                   members: [SessionID: [AppModel.SessionItem]]) -> some View {
         let count = groups.reduce(0) { $0 + $1.items.filter { !$0.isShell }.count }
         return VStack(alignment: .leading, spacing: DefaultTheme.space(10)) {
             Divider().overlay(DefaultTheme.cardBorder)
@@ -2985,11 +3150,20 @@ struct SessionsView: View {
                 Button("Show them with their projects") { groupReviews = false }
             }
             if !reviewsFolded {
-                ForEach(groups) { review in
-                    group(review.project.name.uppercased(), projectID: nil,
-                          key: Self.groupKey(review.project.id, review: true)) {
-                        projectStacks(items: review.items,
-                                      group: Self.groupKey(review.project.id, review: true))
+                switch workspaceGrouping {
+                case .folder:
+                    ForEach(groups) { review in
+                        group(review.project.name.uppercased(), projectID: nil,
+                              key: Self.groupKey(review.project.id, review: true)) {
+                            projectStacks(items: sortedStacks(review.items, createdAt: createdAt),
+                                          group: Self.groupKey(review.project.id, review: true),
+                                          members: members)
+                        }
+                    }
+                case .flat:
+                    VStack(alignment: .leading, spacing: DefaultTheme.space(compactSessions ? 3 : 6)) {
+                        projectStacks(items: sortedStacks(groups.flatMap(\.items), createdAt: createdAt),
+                                      group: "review:all", members: members)
                     }
                 }
             }
@@ -3653,6 +3827,10 @@ struct PulsingDot: View {
     }
 }
 
+/// The head of a workspace card: its name, badges and branch — and, on
+/// hover, one icon per kind of thing the workspace can open (claude, a
+/// terminal, a browser, Git), then the cross that closes the whole
+/// workspace. Its children are the rows below it, each with its cross alone.
 struct SidebarSessionCard: View, Equatable {
     let model: AppModel
     let item: AppModel.SessionItem
@@ -3663,13 +3841,17 @@ struct SidebarSessionCard: View, Equatable {
     /// One line: the title, nothing else — no badge, branch or state. What
     /// is left out is a hover away, in the line's tooltip.
     var compact = false
+    /// The workspace's project, shown when the list is not grouped by folder.
+    var projectName: String? = nil
     /// What the card's own chevron does: nil while the list's switch has
     /// reduced every card.
     var collapse: CollapseAction? = nil
     var onToggleCollapse: () -> Void = {}
     let onSelect: () -> Void
+    let onNewClaude: () -> Void
     let onNewTerminal: () -> Void
     let onOpenBrowser: () -> Void
+    let onOpenGit: () -> Void
     let onRename: () -> Void
     let onArchive: () -> Void
     let onClose: () -> Void
@@ -3681,7 +3863,7 @@ struct SidebarSessionCard: View, Equatable {
     static func == (lhs: SidebarSessionCard, rhs: SidebarSessionCard) -> Bool {
         lhs.item == rhs.item && lhs.childCount == rhs.childCount && lhs.isSelected == rhs.isSelected
             && lhs.agentBrowsing == rhs.agentBrowsing && lhs.compact == rhs.compact
-            && lhs.collapse == rhs.collapse
+            && lhs.collapse == rhs.collapse && lhs.projectName == rhs.projectName
     }
 
     enum CollapseAction: Equatable {
@@ -3691,6 +3873,7 @@ struct SidebarSessionCard: View, Equatable {
     /// What the compact line leaves out, for its tooltip: "working · loom/fix-cache · 2 tabs".
     private var compactSummary: String {
         var parts = [DefaultTheme.label(for: item.state)]
+        if let projectName { parts.append(projectName) }
         if let branch = item.branch { parts.append(branch) }
         if !item.badges.isEmpty { parts.append(item.badges.joined(separator: ", ")) }
         if childCount > 0 { parts.append("\(childCount) tab\(childCount == 1 ? "" : "s")") }
@@ -3700,6 +3883,11 @@ struct SidebarSessionCard: View, Equatable {
     var body: some View {
         VStack(alignment: .leading, spacing: DefaultTheme.space(6)) {
             HStack(spacing: DefaultTheme.space(6)) {
+                if compact {
+                    // The line stands for the workspace: its state in a dot.
+                    Circle().fill(DefaultTheme.badgeColor(for: item.state))
+                        .frame(width: 6, height: 6)
+                }
                 Text(item.title)
                     .themeFont(size: 12, weight: .medium)
                     .foregroundStyle(DefaultTheme.primaryText)
@@ -3707,50 +3895,52 @@ struct SidebarSessionCard: View, Equatable {
                 if !compact { BadgeRow(model: model, badges: item.badges) }
                 Spacer()
                 if hovered {
-                    // Same cluster as the stack rows: identical spacing
-                    // everywhere, whatever the tab type.
+                    // One icon per kind of child, then the workspace's cross —
+                    // the children themselves only carry a cross.
                     HStack(spacing: DefaultTheme.space(2)) {
                         if let collapse {
                             HoverIconButton(systemImage: collapse == .collapse ? "chevron.up" : "chevron.down",
-                                            help: collapse == .collapse ? "Reduce this card to its title"
-                                                                        : "Show this card's branch, state and tabs",
+                                            help: collapse == .collapse ? "Reduce this workspace to its title"
+                                                                        : "Show this workspace's sessions and tabs",
                                             action: onToggleCollapse)
                         }
+                        HoverIconButton(systemImage: "claude",
+                                        help: "New claude session in this workspace",
+                                        action: onNewClaude)
                         HoverIconButton(systemImage: "terminal",
-                                        help: "New terminal in this worktree",
+                                        help: "New terminal in this workspace",
                                         action: onNewTerminal)
                         HoverIconButton(systemImage: "globe",
-                                        help: "Dedicated browser in this stack",
+                                        help: "New browser in this workspace",
                                         action: onOpenBrowser)
+                        HoverIconButton(systemImage: "arrow.triangle.branch",
+                                        help: "Git: changes, history and diffs",
+                                        action: onOpenGit)
                         HoverIconButton(systemImage: "xmark",
-                                        help: "Close session",
+                                        help: "Close workspace",
                                         action: onClose)
                     }
                     // No taller than the title: revealing it never moves the card.
                     .frame(height: 14)
                 }
             }
-            if !compact {
-                if let branch = item.branch {
-                    MonoTag(branch, systemImage: "arrow.triangle.branch",
-                            color: DefaultTheme.secondaryText)
-                }
+            if !compact, item.branch != nil || projectName != nil || agentBrowsing {
                 HStack(spacing: DefaultTheme.space(6)) {
-                    StatusLabel(item.state)
+                    if let projectName {
+                        MonoTag(projectName, systemImage: "folder", color: DefaultTheme.mutedText)
+                    }
+                    if let branch = item.branch {
+                        MonoTag(branch, systemImage: "arrow.triangle.branch",
+                                color: DefaultTheme.secondaryText)
+                    }
                     if agentBrowsing {
                         Image(systemName: "globe")
                             .font(.system(size: 9))
                             .foregroundStyle(DefaultTheme.accentInk)
                             .help("claude is using its browser")
                     }
-                    if childCount > 0 {
-                        HStack(spacing: DefaultTheme.space(2)) {
-                            AppIcon("chevron.down", size: 8.5)
-                            Text("\(childCount)").themeFont(size: 10)
-                        }
-                        .foregroundStyle(DefaultTheme.secondaryText)
-                    }
                 }
+                .lineLimit(1)
             }
         }
         .padding(.horizontal, DefaultTheme.space(10))
@@ -3768,10 +3958,71 @@ struct SidebarSessionCard: View, Equatable {
             if let collapse {
                 Button(collapse == .collapse ? "Reduce to Title" : "Show Details", action: onToggleCollapse)
             }
+            Divider()
+            Button("New claude session", action: onNewClaude)
             Button("New terminal", action: onNewTerminal)
-            Button("Dedicated browser", action: onOpenBrowser)
+            Button("New browser", action: onOpenBrowser)
+            Button("Git", action: onOpenGit)
+            Divider()
             Button("Archive", action: onArchive)
         }
+    }
+}
+
+/// A child of a workspace (a claude session, its terminals, its browsers,
+/// the agent's browser, Git): an icon, a name, a detail — and on hover the
+/// cross alone; what can be opened is the workspace's business, in its head.
+struct WorkspaceChildRow: View {
+    let icon: String
+    var iconActive = true
+    var pulsing = false
+    let title: String
+    var dimmed = false
+    var count: Int? = nil
+    var detail: String? = nil
+    var detailColor: Color? = nil
+    let onSelect: () -> Void
+    /// nil: nothing to close (a claude already stopped, say) — no cross.
+    let onClose: (() -> Void)?
+    @State private var hovered = false
+
+    var body: some View {
+        HStack(spacing: DefaultTheme.space(8)) {
+            AppIcon(icon, size: 13)
+                .foregroundStyle(iconActive ? DefaultTheme.accentInk : DefaultTheme.mutedText)
+                // The robot keeps its own colour: a stopped claude fades instead.
+                .opacity(icon == ClaudeMascot.iconName && !iconActive ? 0.45 : 1)
+                .symbolEffect(.pulse, isActive: pulsing)
+            Text(title)
+                .themeFont(size: 12, weight: .medium)
+                .foregroundStyle(dimmed ? DefaultTheme.secondaryText : DefaultTheme.primaryText)
+                .lineLimit(1)
+            if let count, count > 1 {
+                Text("\(count)")
+                    .themeFont(size: 10, weight: .semibold, design: .monospaced)
+                    .foregroundStyle(DefaultTheme.secondaryText)
+                    .padding(.horizontal, DefaultTheme.space(5)).padding(.vertical, DefaultTheme.space(1))
+                    .background(DefaultTheme.surfaceRaised, in: Capsule())
+            }
+            Spacer(minLength: DefaultTheme.space(4))
+            if hovered, let onClose {
+                // The cross takes the detail's place: the row never grows.
+                HoverIconButton(systemImage: "xmark", help: "Close", action: onClose)
+            } else if let detail, !detail.isEmpty {
+                Text(detail)
+                    .themeFont(size: 10, design: .monospaced)
+                    .foregroundStyle(detailColor ?? DefaultTheme.secondaryText)
+                    .lineLimit(1)
+            }
+        }
+        .frame(minHeight: 16)
+        .padding(.horizontal, DefaultTheme.space(10))
+        .padding(.vertical, DefaultTheme.space(7))
+        .contentShape(Rectangle())
+        .hoverSurface(0.6)
+        .onHover { hovered = $0 }
+        .animation(.hover, value: hovered)
+        .onTapGesture(perform: onSelect)
     }
 }
 

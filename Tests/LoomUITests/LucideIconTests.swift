@@ -49,6 +49,16 @@ struct LucideIconTests {
         }
     }
 
+    @Test("Claude Code's robot fills its grid edge to edge, eyes cut out")
+    func claudeMascot() {
+        let box = ClaudeMascotShape().path(in: CGRect(x: 0, y: 0, width: 24, height: 24)).boundingRect
+        #expect(close(box.minX, 0) && close(box.maxX, 24))
+        #expect(close(box.minY, 5) && close(box.maxY, 20))
+        let shape = ClaudeMascotShape().path(in: CGRect(x: 0, y: 0, width: 24, height: 24))
+        #expect(shape.contains(CGPoint(x: 12, y: 12), eoFill: true), "the body")
+        #expect(!shape.contains(CGPoint(x: 6.7, y: 9.5), eoFill: true), "an eye is a hole")
+    }
+
     @Test("the shape scales the grid to its rect")
     func scales() {
         let box = LucideShape(glyph: .layoutGrid).path(in: CGRect(x: 0, y: 0, width: 48, height: 48)).boundingRect
