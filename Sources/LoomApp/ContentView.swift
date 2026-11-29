@@ -3990,6 +3990,8 @@ struct WorkspaceChildRow: View {
         HStack(spacing: DefaultTheme.space(8)) {
             AppIcon(icon, size: 13)
                 .foregroundStyle(iconActive ? DefaultTheme.accentInk : DefaultTheme.mutedText)
+                // The robot keeps its own colour: a stopped claude fades instead.
+                .opacity(icon == ClaudeMascot.iconName && !iconActive ? 0.45 : 1)
                 .symbolEffect(.pulse, isActive: pulsing)
             Text(title)
                 .themeFont(size: 12, weight: .medium)

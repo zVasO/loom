@@ -12,8 +12,6 @@ public struct LucideIcon: View {
         case play, square, messageSquare, panelRight, pin, circleCheck, circleX
         case arrowRight, arrowLeft, menu, listFilter, moon, sun, database, circleUser
         case shield, inbox
-        /// Not Lucide: a hand-drawn spark in Lucide's stroke, evoking Claude's.
-        case claude
 
         /// The Lucide glyph standing for an SF Symbol the app used, if any.
         public init?(systemName: String) {
@@ -67,7 +65,6 @@ public struct LucideIcon: View {
             case "person.crop.circle": self = .circleUser
             case "lock.shield", "shield": self = .shield
             case "tray": self = .inbox
-            case "claude": self = .claude
             default: return nil
             }
         }
@@ -105,13 +102,51 @@ public struct AppIcon: View {
     }
 
     public var body: some View {
-        if let glyph = LucideIcon.Glyph(systemName: systemName) {
+        if systemName == ClaudeMascot.iconName {
+            ClaudeMascot(size: size)
+        } else if let glyph = LucideIcon.Glyph(systemName: systemName) {
             LucideIcon(glyph, size: size)
         } else {
             Image(systemName: systemName)
                 .font(.system(size: (size * 0.84).rounded(), weight: .light))
                 .frame(width: size, height: size)
         }
+    }
+}
+
+/// Claude Code's little robot, in its own colour: a filled mark, not a
+/// stroked line icon — the one icon of the app that keeps its brand hue
+/// whatever the theme. `AppIcon("claude")` draws it.
+public struct ClaudeMascot: View {
+    public static let iconName = "claude"
+    /// The mark's own orange.
+    public static let color = Color(red: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255)
+
+    let size: CGFloat
+
+    public init(size: CGFloat = 14) {
+        self.size = size
+    }
+
+    public var body: some View {
+        ClaudeMascotShape()
+            .fill(Self.color, style: FillStyle(eoFill: true))
+            .frame(width: size, height: size)
+            .accessibilityLabel("Claude Code")
+    }
+}
+
+/// The robot's outline in its 24 × 24 grid (body, arms, four legs; the eyes
+/// are holes — even-odd fill).
+public struct ClaudeMascotShape: Shape {
+    static let data = "M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z"
+
+    public init() {}
+
+    public func path(in rect: CGRect) -> Path {
+        let scale = min(rect.width, rect.height) / 24
+        return SVGPathData.path(Self.data)
+            .applying(CGAffineTransform(a: scale, b: 0, c: 0, d: scale, tx: rect.minX, ty: rect.minY))
     }
 }
 
@@ -177,13 +212,6 @@ public struct LucideShape: Shape {
         case .sparkles:
             [.d("M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"),
              .d("M20 3v4"), .d("M22 5h-4"), .d("M4 17v2"), .d("M5 18H3")]
-        case .claude:
-            // Twelve rays of uneven length and slightly uneven angle around
-            // an empty heart — the spark, drawn in the set's own stroke.
-            [.d("M12 9.6 12 2.4"), .d("M13.34 10.01 16.14 5.87"), .d("M14.01 10.69 19.55 7.1"),
-             .d("M14.4 12.08 19.8 12.27"), .d("M14.12 13.13 20.65 16.6"), .d("M13.09 14.14 15.27 18.42"),
-             .d("M12 14.4 12 21.2"), .d("M10.95 14.16 8.67 18.83"), .d("M9.86 13.09 3.45 16.36"),
-             .d("M9.6 12.08 4.6 12.26"), .d("M9.96 10.73 4.37 7.23"), .d("M10.69 9.99 7.75 5.46")]
         case .gitBranch:
             [.d("M6 3v12"), .circle(18, 6, 3), .circle(6, 18, 3), .d("M18 9a9 9 0 0 1-9 9")]
         case .chevronDown: [.d("m6 9 6 6 6-6")]
