@@ -236,9 +236,15 @@ struct SessionChatPane: View {
         }
         .onAppear { restoreDraft() }
         // The theme tour's "chat-agents": the sub-agents' cards, open.
+        // Its "chat-slash": a `/` in the composer, and the commands it offers.
         .onReceive(NotificationCenter.default.publisher(for: .loomTourShow)) { note in
-            guard note.object as? String == "chat-agents" else { return }
-            NotificationCenter.default.post(name: Notification.Name("loom.conversation.openAgents"), object: nil)
+            switch note.object as? String {
+            case "chat-agents":
+                NotificationCenter.default.post(name: Notification.Name("loom.conversation.openAgents"), object: nil)
+            case "chat-slash": draft = "/"
+            case "chat-slash-close": if draft == "/" { draft = "" }
+            default: break
+            }
         }
         .onChange(of: sessionID) { restoreDraft() }
     }

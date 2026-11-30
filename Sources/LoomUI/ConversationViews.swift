@@ -851,6 +851,30 @@ public struct ConversationComposer: View {
     }
 
     public var body: some View {
+        // The commands a `/` may be sit in the column, just above the box:
+        // the conversation gives way to them, the field is never under them.
+        VStack(spacing: DefaultTheme.space(6)) {
+            let matches = slashMatches
+            if !matches.isEmpty {
+                SlashSuggestionList(commands: matches, selected: min(slashSelected, matches.count - 1),
+                                    onChoose: complete)
+            }
+            box.layoutPriority(1)
+        }
+        .onChange(of: text) {
+            slashSelected = 0
+            if slashDismissed != nil, slashDismissed != text { slashDismissed = nil }
+        }
+        // ⌘V with a picture: a thumbnail above the field.
+        .onAppear {
+            pasteWatch.start(isFocused: { focused }, onImages: { images.append(contentsOf: $0) })
+        }
+        .onDisappear { pasteWatch.stop() }
+        .modifier(ComposerPlacement(focusRequest: focusRequest, focused: $focused))
+    }
+
+    /// The field, its images and its buttons, in their rounded box.
+    private var box: some View {
         VStack(alignment: .leading, spacing: DefaultTheme.space(10)) {
             if !images.isEmpty {
                 ComposerImageStrip(images: $images)
@@ -863,26 +887,6 @@ public struct ConversationComposer: View {
         .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(10))
             .strokeBorder(focused ? DefaultTheme.line2 : DefaultTheme.line, lineWidth: 1))
         .fieldEdge(radius: 10)
-        // The commands a `/` may be, just above the field and over the
-        // conversation: the composer does not grow for them.
-        .overlay(alignment: .top) {
-            let matches = slashMatches
-            if !matches.isEmpty {
-                SlashSuggestionList(commands: matches, selected: min(slashSelected, matches.count - 1),
-                                    onChoose: complete)
-                    .alignmentGuide(.top) { $0[.bottom] + DefaultTheme.space(6) }
-            }
-        }
-        .onChange(of: text) {
-            slashSelected = 0
-            if slashDismissed != nil, slashDismissed != text { slashDismissed = nil }
-        }
-        // ⌘V with a picture: a thumbnail above the field.
-        .onAppear {
-            pasteWatch.start(isFocused: { focused }, onImages: { images.append(contentsOf: $0) })
-        }
-        .onDisappear { pasteWatch.stop() }
-        .modifier(ComposerPlacement(focusRequest: focusRequest, focused: $focused))
     }
 
     private var field: some View {

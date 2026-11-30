@@ -81,7 +81,9 @@ struct SlashSuggestionList: View {
                 .padding(DefaultTheme.space(4))
             }
             .scrollIndicators(commands.count > Self.visibleRows ? .automatic : .never)
-            .frame(height: DefaultTheme.size(Self.rowHeight) * CGFloat(min(commands.count, Self.visibleRows))
+            // At most its rows, less in a short pane: the list scrolls, the
+            // field below keeps its height.
+            .frame(maxHeight: DefaultTheme.size(Self.rowHeight) * CGFloat(min(commands.count, Self.visibleRows))
                    + DefaultTheme.space(8))
             .onChange(of: selected) { proxy.scrollTo(selected) }
         }
