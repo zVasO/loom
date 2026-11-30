@@ -79,7 +79,7 @@ let package = Package(
         .testTarget(name: "LoomPersistenceTests", dependencies: ["LoomPersistence"]),
         .testTarget(name: "LoomWebTests", dependencies: ["LoomWeb", "LoomAPI", "LoomChromium"]),
         .testTarget(name: "LoomExtensionsTests", dependencies: ["LoomExtensions", "LoomAPI", "LoomCore"]),
-        .testTarget(name: "LoomUITests", dependencies: ["LoomUI", "LoomTerminal", "LoomGit"]),
+        .testTarget(name: "LoomUITests", dependencies: ["LoomUI", "LoomTerminal", "LoomGit", "LoomCore"]),
         .testTarget(name: "LoomWorkflowsTests", dependencies: ["LoomWorkflows", "LoomAPI", "LoomCore"]),
     ]
 )

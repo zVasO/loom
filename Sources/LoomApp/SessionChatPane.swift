@@ -42,6 +42,11 @@ struct SessionChatPane: View {
     /// The choice the terminal's screen shows, read by `watchScreen`, not
     /// in the body: the screen changes several times a second.
     @State private var onScreen: ClaudeTerminalPrompt?
+    /// What a `/` typed in the composer may become: read again each time a
+    /// message starts with one, the folders being the source of truth.
+    @State private var slashCommands: [SlashCommand] = []
+    /// The session `slashCommands` were read for.
+    @State private var slashRead: SessionID?
 
     private struct JournalAnswer: Equatable {
         var wait: AppModel.SessionWait
@@ -127,6 +132,13 @@ struct SessionChatPane: View {
         var live: Bool
     }
 
+    /// What reads the `/` commands again: another session, or a message
+    /// that starts with a slash.
+    private struct SlashKey: Equatable {
+        var session: SessionID
+        var typing: Bool
+    }
+
     /// What asks the journal again: the session's state, or any transition.
     private struct WaitKey: Equatable {
         var state: SessionState?
@@ -154,6 +166,7 @@ struct SessionChatPane: View {
             ConversationComposer(text: $draft, images: $images,
                                  placeholder: isLive ? "Message claude" : "This session has ended",
                                  isEnabled: canSend, isSending: isSending,
+                                 slashCommands: slashCommands,
                                  onStop: working ? { stop() } : nil,
                                  onSendNow: working ? { sendNow() } : nil,
                                  onSend: { send() })
@@ -204,6 +217,16 @@ struct SessionChatPane: View {
         // The failure is about the text as it was sent: edited, it is a new message.
         // Kept per session as it is typed: another tab, another session and
         // back, the message waits where it was left.
+        .task(id: SlashKey(session: sessionID, typing: draft.hasPrefix("/"))) {
+            // Once per session, then again as a message starts with `/`:
+            // a command written meanwhile is offered.
+            let session = sessionID
+            guard slashRead != session || draft.hasPrefix("/") else { return }
+            let found = await model.slashCommandsDetached(for: session)
+            guard !Task.isCancelled else { return }
+            slashRead = session
+            if found != slashCommands { slashCommands = found }
+        }
         .onChange(of: draft) {
             if sendFailed { sendFailed = false }
             ChatDrafts.shared.text[sessionID] = draft.isEmpty ? nil : draft
