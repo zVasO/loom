@@ -2764,6 +2764,20 @@ public final class AppModel {
                                   projectDirectory: projectDirectory)
     }
 
+    /// The chat composer's `/`: the commands and skills of the session's
+    /// working directory (its worktree, else its project), the user's, the
+    /// enabled plugins', then claude's own. Two folder trees and the plugins
+    /// are read: off the main actor.
+    public func slashCommandsDetached(for id: SessionID) async -> [SlashCommand] {
+        let record = (try? store?.session(id: id)) ?? nil
+        let directory = (record?.worktreePath ?? record?.projectID.flatMap { project($0)?.path })
+            .map { URL(fileURLWithPath: $0) }
+        return await Task.detached(priority: .userInitiated) {
+            SlashCommandCatalog.scan(configDirectory: ClaudeStatusLine.defaultConfigDirectory,
+                                     projectDirectory: directory)
+        }.value
+    }
+
     /// SKL-01 at the project level: project skills (root/.claude/skills) ahead
     /// of global ones — same shadowing rule as for sessions.
     public func skills(forProject id: ProjectID) -> [SkillEntry] {

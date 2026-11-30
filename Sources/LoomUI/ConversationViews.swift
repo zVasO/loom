@@ -815,13 +815,23 @@ public struct ConversationComposer: View {
     /// interrupts it to send the message at once rather than after it.
     private let onStop: (() -> Void)?
     private let onSendNow: (() -> Void)?
+    /// What a `/` at the start of the message may become: offered above
+    /// the field as it is typed.
+    private let slashCommands: [SlashCommand]
+    /// The suggestion Return or Tab takes.
+    @State private var slashSelected = 0
+    /// The text the suggestions were closed on (Escape): they stay closed
+    /// until it changes.
+    @State private var slashDismissed: String?
     @FocusState private var focused: Bool
 
     /// The message field and its Send button. Return sends, Shift-Return
     /// breaks the line. `focusRequest`: bump it to give the field the keyboard.
+    /// `slashCommands`: what a message starting with `/` is completed from.
     public init(text: Binding<String>, images: Binding<[ComposerImage]> = .constant([]),
                 placeholder: String, isEnabled: Bool, isSending: Bool,
-                focusRequest: Int = 0, onStop: (() -> Void)? = nil, onSendNow: (() -> Void)? = nil,
+                focusRequest: Int = 0, slashCommands: [SlashCommand] = [],
+                onStop: (() -> Void)? = nil, onSendNow: (() -> Void)? = nil,
                 onSend: @escaping () -> Void) {
         _text = text
         _images = images
@@ -831,6 +841,7 @@ public struct ConversationComposer: View {
         self.focusRequest = focusRequest
         self.onStop = onStop
         self.onSendNow = onSendNow
+        self.slashCommands = slashCommands
         self.onSend = onSend
     }
 
@@ -852,6 +863,20 @@ public struct ConversationComposer: View {
         .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(10))
             .strokeBorder(focused ? DefaultTheme.line2 : DefaultTheme.line, lineWidth: 1))
         .fieldEdge(radius: 10)
+        // The commands a `/` may be, just above the field and over the
+        // conversation: the composer does not grow for them.
+        .overlay(alignment: .top) {
+            let matches = slashMatches
+            if !matches.isEmpty {
+                SlashSuggestionList(commands: matches, selected: min(slashSelected, matches.count - 1),
+                                    onChoose: complete)
+                    .alignmentGuide(.top) { $0[.bottom] + DefaultTheme.space(6) }
+            }
+        }
+        .onChange(of: text) {
+            slashSelected = 0
+            if slashDismissed != nil, slashDismissed != text { slashDismissed = nil }
+        }
         // ⌘V with a picture: a thumbnail above the field.
         .onAppear {
             pasteWatch.start(isFocused: { focused }, onImages: { images.append(contentsOf: $0) })
@@ -873,10 +898,23 @@ public struct ConversationComposer: View {
                 .onKeyPress(.return, phases: [.down, .repeat]) { press in
                     handleReturn(press)
                 }
-                // Escape stops claude while it works, and is always taken:
-                // left to the window, it leaves full screen.
+                // The suggestions of a `/`: arrows move in them, Tab takes one.
+                .onKeyPress(.upArrow, phases: [.down, .repeat]) { _ in moveSlashSelection(by: -1) }
+                .onKeyPress(.downArrow, phases: [.down, .repeat]) { _ in moveSlashSelection(by: 1) }
+                .onKeyPress(.tab) {
+                    guard !isComposing, let command = selectedSlashCommand else { return .ignored }
+                    complete(command)
+                    return .handled
+                }
+                // Escape closes the suggestions first; then it stops claude
+                // while it works, and is always taken: left to the window,
+                // it leaves full screen.
                 .onKeyPress(.escape) {
                     if isComposing { return .ignored }
+                    if !slashMatches.isEmpty {
+                        slashDismissed = text
+                        return .handled
+                    }
                     onStop?()
                     return .handled
                 }
@@ -957,6 +995,13 @@ extension ConversationComposer {
     private func handleReturn(_ press: KeyPress) -> KeyPress.Result {
         // Return first confirms what an input method is composing.
         if isComposing { return .ignored }
+        // A command half typed: Return completes it. Typed in full, it sends.
+        if press.modifiers.isDisjoint(with: [.shift, .option, .control, .command]),
+           let command = selectedSlashCommand,
+           SlashCompletion.query(in: text)?.lowercased() != command.name.lowercased() {
+            if press.phase == .down { complete(command) }
+            return .handled
+        }
         if press.modifiers.contains(.shift) {
             breakLine()
             return .handled
@@ -968,6 +1013,37 @@ extension ConversationComposer {
         // A held key sends once.
         if press.phase == .down { send() }
         return .handled
+    }
+
+    // MARK: The `/` suggestions
+
+    /// The commands the message's first word may be, while it is typed.
+    private var slashMatches: [SlashCommand] {
+        guard !slashCommands.isEmpty, slashDismissed != text,
+              let query = SlashCompletion.query(in: text) else { return [] }
+        return SlashCompletion.matches(query, in: slashCommands)
+    }
+
+    private var selectedSlashCommand: SlashCommand? {
+        let matches = slashMatches
+        guard !matches.isEmpty else { return nil }
+        return matches[min(slashSelected, matches.count - 1)]
+    }
+
+    /// Up and Down in the suggestions, round from one end to the other.
+    /// Left to the field while none show: they move its caret.
+    private func moveSlashSelection(by step: Int) -> KeyPress.Result {
+        let count = slashMatches.count
+        guard count > 0, !isComposing else { return .ignored }
+        slashSelected = (min(slashSelected, count - 1) + step + count) % count
+        return .handled
+    }
+
+    /// The command in the field, a space after it for its arguments.
+    private func complete(_ command: SlashCommand) {
+        text = command.completion
+        slashSelected = 0
+        focused = true
     }
 
     private var isComposing: Bool {
