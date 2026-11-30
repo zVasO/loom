@@ -2069,10 +2069,17 @@ struct SessionsView: View {
         Set(collapsedCardsRaw.split(separator: ",").map(String.init))
     }
 
-    private func toggleCollapsed(_ id: SessionID) {
-        var cards = collapsedCards
+    /// Reduces one card to its title, or shows it whole again — that card
+    /// only. The set is read from the defaults at the moment of the click,
+    /// never from this view: an `.equatable()` card keeps the closure of an
+    /// older pass, whose copy of the set could be stale — writing it back
+    /// re-reduced cards expanded since. And the state is set, not toggled,
+    /// so a stale closure can never flip it the wrong way either.
+    private func setCollapsed(_ id: SessionID, _ collapsed: Bool) {
+        let live = UserDefaults.standard.string(forKey: "loom.sessions.collapsedCards") ?? ""
+        var cards = Set(live.split(separator: ",").map(String.init))
         let key = id.rawValue.uuidString
-        if cards.contains(key) { cards.remove(key) } else { cards.insert(key) }
+        if collapsed { cards.insert(key) } else { cards.remove(key) }
         withAnimation(.hover) { collapsedCardsRaw = cards.sorted().joined(separator: ",") }
     }
 
@@ -2642,7 +2649,8 @@ struct SessionsView: View {
                 projectName: workspaceGrouping == .folder ? nil : model.project(item.projectID)?.name,
                 // The list's switch rules them all: no card of its own then.
                 collapse: compactSessions ? nil : (ownCollapse ? .expand : .collapse),
-                onToggleCollapse: { toggleCollapsed(item.id) },
+                // The card says which way: collapse while it shows whole.
+                onToggleCollapse: { setCollapsed(item.id, !ownCollapse) },
                 onSelect: { selectClaude(item) },
                 onNewClaude: {
                     Task {
