@@ -117,18 +117,20 @@ public struct CombatantStats: Codable, Equatable, Sendable {
     /// The conversations a run's steps ran in, each once: visible sessions
     /// (Loom's id, which is claude's) and headless conversations.
     public static func conversationIDs(of run: WorkflowRun) -> (visible: [String], headless: [String]) {
-        var visible: [String] = []
-        var headless: [String] = []
-        func add(_ id: String?, to list: inout [String]) {
-            guard let id = id?.lowercased(), !id.isEmpty, !visible.contains(id), !headless.contains(id) else { return }
-            list.append(id)
+        // Two passes over plain values: no list is read while it is being
+        // appended to (an inout list read through a capture is an exclusivity
+        // violation at run time).
+        var seen = Set<String>()
+        func fresh(_ ids: [String?]) -> [String] {
+            var kept: [String] = []
+            for raw in ids {
+                guard let id = raw?.lowercased(), !id.isEmpty, seen.insert(id).inserted else { continue }
+                kept.append(id)
+            }
+            return kept
         }
-        for id in run.stepSessionIDs { add(id, to: &visible) }
-        for pass in run.passes {
-            add(pass.sessionID, to: &visible)
-            add(pass.claudeSessionID, to: &headless)
-        }
-        for record in run.state.nodes.values { add(record.claudeSessionID, to: &headless) }
+        let visible = fresh(run.stepSessionIDs.map(Optional.some) + run.passes.map(\.sessionID))
+        let headless = fresh(run.passes.map(\.claudeSessionID) + run.state.nodes.values.map(\.claudeSessionID))
         return (visible, headless)
     }
 
