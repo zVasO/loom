@@ -115,7 +115,7 @@ extension Notification.Name {
     static let loomThemeChanged = Notification.Name("loom.themeChanged")
     /// The palette asks to rename the selected session.
     static let loomRenameSession = Notification.Name("loom.renameSession")
-    /// ⌘N — a claude session in the current project.
+    /// ⌘N — a claude session in the focused workspace, else the current project.
     static let loomNewSession = Notification.Name("loom.newSession")
     /// ⌘⇧N — the project picker first (searchable), then the session.
     static let loomNewSessionInProject = Notification.Name("loom.newSessionInProject")
