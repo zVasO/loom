@@ -52,6 +52,8 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
     public var worktree: RunWorktree?
     /// What the run changed there, measured when it ended.
     public var changes: RunChanges?
+    /// The arena it fights in, when it is a combatant (ADR-0026).
+    public var arenaID: UUID?
 
     public init(id: UUID = UUID(), workflow: Workflow, experts: [Expert], connectors: [Connector],
                 inputs: RunInputs, state: RunState, status: Status = .running, startedAt: Date = Date(),
@@ -60,7 +62,7 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
                 workingDirectory: String? = nil, orchestratorInstructions: String? = nil,
                 orchestratorModel: String? = nil, stepSessions: [String: String] = [:],
                 blocks: [WorkflowBlock] = [], ruleSets: [RuleSet] = [],
-                worktree: RunWorktree? = nil, changes: RunChanges? = nil) {
+                worktree: RunWorktree? = nil, changes: RunChanges? = nil, arenaID: UUID? = nil) {
         self.id = id
         self.workflow = workflow
         self.experts = experts
@@ -84,6 +86,7 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
         self.ruleSets = ruleSets
         self.worktree = worktree
         self.changes = changes
+        self.arenaID = arenaID
     }
 
     /// Runs saved before the orchestrator have none of its keys.
@@ -111,7 +114,8 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
                   blocks: try c.decodeIfPresent([WorkflowBlock].self, forKey: .blocks) ?? [],
                   ruleSets: try c.decodeIfPresent([RuleSet].self, forKey: .ruleSets) ?? [],
                   worktree: try c.decodeIfPresent(RunWorktree.self, forKey: .worktree),
-                  changes: try c.decodeIfPresent(RunChanges.self, forKey: .changes))
+                  changes: try c.decodeIfPresent(RunChanges.self, forKey: .changes),
+                  arenaID: try c.decodeIfPresent(UUID.self, forKey: .arenaID))
     }
 
     /// The step a Loom session runs in this run, if any.
@@ -267,18 +271,32 @@ public struct RunInputs: Codable, Equatable, Sendable {
     /// What the run is asked to do, in the person's words — `{{run.task}}`
     /// (ADR-0021). Empty for a workflow that asks for none.
     public var task: String
+    /// The model every agent step runs on, over the step's and its expert's
+    /// — an arena's combatant (ADR-0026). nil: as the steps say.
+    public var modelOverride: String?
+    /// Added to every agent step's prompt: how the combatant goes about it.
+    public var approach: String?
+    /// The commit the run's own worktree starts from; nil: the project's HEAD.
+    public var baseRevision: String?
+    /// The run's branch, `loom/<slug>`; nil: from the task.
+    public var branchSlug: String?
 
     public init(trigger: Trigger = .manual, projectID: ProjectID? = nil, prNumber: Int? = nil,
-                jiraKey: String? = nil, note: String = "", task: String = "") {
+                jiraKey: String? = nil, note: String = "", task: String = "", modelOverride: String? = nil,
+                approach: String? = nil, baseRevision: String? = nil, branchSlug: String? = nil) {
         self.trigger = trigger
         self.projectID = projectID
         self.prNumber = prNumber
         self.jiraKey = jiraKey
         self.note = note
         self.task = task
+        self.modelOverride = modelOverride
+        self.approach = approach
+        self.baseRevision = baseRevision
+        self.branchSlug = branchSlug
     }
 
-    /// Runs saved before tasks have none.
+    /// Runs saved before tasks (or arenas) have none.
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.init(trigger: try c.decodeIfPresent(Trigger.self, forKey: .trigger) ?? .manual,
@@ -286,7 +304,11 @@ public struct RunInputs: Codable, Equatable, Sendable {
                   prNumber: try c.decodeIfPresent(Int.self, forKey: .prNumber),
                   jiraKey: try c.decodeIfPresent(String.self, forKey: .jiraKey),
                   note: try c.decodeIfPresent(String.self, forKey: .note) ?? "",
-                  task: try c.decodeIfPresent(String.self, forKey: .task) ?? "")
+                  task: try c.decodeIfPresent(String.self, forKey: .task) ?? "",
+                  modelOverride: try c.decodeIfPresent(String.self, forKey: .modelOverride),
+                  approach: try c.decodeIfPresent(String.self, forKey: .approach),
+                  baseRevision: try c.decodeIfPresent(String.self, forKey: .baseRevision),
+                  branchSlug: try c.decodeIfPresent(String.self, forKey: .branchSlug))
     }
 
     /// The task's first line, short: what a list calls the run.

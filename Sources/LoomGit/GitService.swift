@@ -118,6 +118,13 @@ public struct GitService: Sendable {
         _ = try await run(arguments, in: repo)
     }
 
+    /// Deletes a local branch, merged or not (`git branch -D`): only ever
+    /// called on a branch the person chose to let go of — an arena's losers
+    /// (ADR-0026). Its worktree must be gone first.
+    public func deleteBranch(_ branch: String, repo: URL) async throws {
+        _ = try await run(["branch", "-D", branch], in: repo)
+    }
+
     // MARK: - What a checkout changed since a commit (workflow runs, ADR-0021)
 
     /// The commit a checkout is on: what a workflow run measures its work against.

@@ -40,8 +40,8 @@ extension AppModel {
     // MARK: Start, stop
 
     /// Why a workflow cannot start with these inputs, or nil.
-    func workflowLaunchProblem(_ workflow: Workflow, inputs: RunInputs) -> String? {
-        let issues = WorkflowValidator.validate(workflow, experts: workflows.experts,
+    func workflowLaunchProblem(_ workflow: Workflow, inputs: RunInputs, experts: [Expert]? = nil) -> String? {
+        let issues = WorkflowValidator.validate(workflow, experts: experts ?? workflows.experts,
                                                 connectors: workflows.connectors, blocks: workflows.blocks,
                                                 ruleSets: workflows.ruleSets)
         if let error = issues.first(where: { $0.severity == .error }) {
@@ -49,7 +49,7 @@ extension AppModel {
         }
         if claudePath == nil { return "claude was not found on this Mac." }
         // An agent's proposal never runs before the person validates it (ADR-0020).
-        let pending = WorkflowBundle.make(workflow, experts: workflows.experts, connectors: workflows.connectors,
+        let pending = WorkflowBundle.make(workflow, experts: experts ?? workflows.experts, connectors: workflows.connectors,
                                           blocks: workflows.blocks, ruleSets: workflows.ruleSets).pendingProposals
         if !pending.isEmpty {
             return "Validate first (Workflows › To review): " + pending.joined(separator: ", ") + "."
@@ -92,17 +92,26 @@ extension AppModel {
     @discardableResult
     func startWorkflowRun(_ workflowID: UUID, inputs: RunInputs) -> UUID? {
         guard let workflow = workflows.workflow(workflowID) else { return nil }
-        if let problem = workflowLaunchProblem(workflow, inputs: inputs) {
+        return startWorkflowRun(workflow, experts: workflows.experts, inputs: inputs)
+    }
+
+    /// Starts a run of this workflow, frozen with these experts — an arena's
+    /// combatant plays « Combat », which the library may not hold (ADR-0026).
+    @discardableResult
+    func startWorkflowRun(_ workflow: Workflow, experts: [Expert], inputs: RunInputs, arenaID: UUID? = nil,
+                          select: Bool = true) -> UUID? {
+        if let problem = workflowLaunchProblem(workflow, inputs: inputs, experts: experts) {
             startupError = problem
             return nil
         }
         let planner = WorkflowPlanner(workflow)
-        let run = WorkflowRun(workflow: workflow, experts: workflows.experts, connectors: workflows.connectors,
+        let run = WorkflowRun(workflow: workflow, experts: experts, connectors: workflows.connectors,
                               inputs: inputs, state: planner.initialState(), blocks: workflows.blocks,
-                              ruleSets: workflows.ruleSets)
+                              ruleSets: workflows.ruleSets, arenaID: arenaID)
         workflows.record(run)
-        workflows.selectedRunID = run.id
-        workflows.log("Run of \(workflow.name) started (\(inputs.trigger.rawValue)).", run: run.id)
+        if select { workflows.selectedRunID = run.id }
+        workflows.log("Run of \(workflow.name) started (\(inputs.trigger.rawValue))"
+                      + (inputs.modelOverride.map { ", on \($0)" } ?? "") + ".", run: run.id)
         workflows.runTasks[run.id] = Task { [weak self] in
             await self?.executeWorkflowRun(run.id)
         }
@@ -278,6 +287,7 @@ extension AppModel {
             // The orchestrator's wake-up, and every step when the run stops.
             group.cancelAll()
         }
+        if !Task.isCancelled, workflows.run(runID)?.arenaID != nil { await commitCombatantLeftovers(runID) }
         await recordRunChanges(runID)
         guard let final = workflows.run(runID) else { return }
         if Task.isCancelled {
@@ -305,6 +315,7 @@ extension AppModel {
             }
         }
         workflows.log("Run \(status.rawValue)\(error.map { ": \($0)" } ?? "")", run: id)
+        workflows.refreshArena(ofRun: id)
         notifyOrchestrator(id, [.finished(status: status.rawValue, error: error)])
         guard let run = workflows.run(id) else { return }
         let body: String
@@ -360,13 +371,16 @@ extension AppModel {
             guard let repoURL, pr == nil else {
                 throw RunPreparationError(description: "A run on its own branch needs a project, and no pull request.")
             }
-            let slug = inputs.taskSlug.isEmpty ? Self.slug(from: run.workflow.name) : inputs.taskSlug
+            let slug = inputs.branchSlug.flatMap { $0.isEmpty ? nil : $0 }
+                ?? (inputs.taskSlug.isEmpty ? Self.slug(from: run.workflow.name) : inputs.taskSlug)
             let root = repoURL.deletingLastPathComponent()
                 .appendingPathComponent(repoURL.lastPathComponent + "-worktrees")
             let git = GitService()
             let created: Worktree
             do {
-                created = try await git.createWorktree(repo: repoURL, root: root, slug: slug)
+                // An arena's combatants all start from the same commit (ADR-0026).
+                created = try await git.createWorktree(repo: repoURL, root: root, slug: slug,
+                                                       baseBranch: inputs.baseRevision)
             } catch {
                 throw RunPreparationError(description: "The run's worktree could not be made: \(error)")
             }
@@ -422,6 +436,24 @@ extension AppModel {
                                            projectID: run.inputs.projectID,
                                            title: "\(run.workflow.name) · \(run.subject)", badges: ["workflow"],
                                            prompt: "", instructions: "", untrusted: false, worktree: worktree)
+    }
+
+    /// What a combatant left uncommitted, committed on its branch when its run
+    /// ends: every arena's diff is then a stable series of commits (ADR-0026).
+    private func commitCombatantLeftovers(_ runID: UUID) async {
+        guard let run = workflows.run(runID), let worktree = run.worktree else { return }
+        let path = URL(fileURLWithPath: worktree.path)
+        let git = GitService()
+        guard FileManager.default.fileExists(atPath: path.path),
+              let pending = try? await git.status(in: path), !pending.isEmpty else { return }
+        let message = "Arène : \(run.inputs.taskHeadline ?? run.workflow.name)"
+            + (run.inputs.modelOverride.map { " (\($0))" } ?? "")
+        do {
+            try await git.commitAll(in: path, message: message)
+            workflows.log("Committed what was left uncommitted on \(worktree.branch).", run: runID)
+        } catch {
+            workflows.log("Could not commit what was left on \(worktree.branch): \(error)", run: runID)
+        }
     }
 
     /// What the run changed in its worktree, measured against the commit it
@@ -610,6 +642,7 @@ extension AppModel {
             return .failed("Missing secret(s): " + wiring.missingSecrets.joined(separator: ", "))
         }
         var rendered = TemplateRenderer.render(config.prompt, context: context).text
+            + ModelChoice.approachAddendum(run.inputs.approach)
         // A rerun asked by the orchestrator (ADR-0018): its instructions, and
         // the answer they are about.
         if let record = run.state.nodes[node.id], let extra = record.extraInstructions, !extra.isEmpty {
@@ -628,7 +661,9 @@ extension AppModel {
                                                                   ruleSets: run.ruleSets, state: run.state))
         let instructions = [agentInstructions(expert: expert, skills: config.skills, workdir: prepared.workdir), rules]
             .filter { !$0.isEmpty }.joined(separator: "\n\n")
-        let model = config.model ?? expert?.model ?? workflows.defaultModel
+        // An arena's combatant runs every step on its own model (ADR-0026).
+        let model = ModelChoice.resolve(override: run.inputs.modelOverride, step: config.model,
+                                        expert: expert?.model, fallback: workflows.defaultModel)
         let fields = config.answerFields
         let schema = OutputSchema.instructions(for: fields)
         // The conversation this step carries on (ADR-0021): its own from an
@@ -677,7 +712,8 @@ extension AppModel {
                                                        instructions: stepInstructions,
                                                        untrusted: prepared.untrusted,
                                                        role: orchestrated ? .step : nil,
-                                                       model: config.model ?? expert?.model,
+                                                       model: ModelChoice.named(override: run.inputs.modelOverride,
+                                                                                step: config.model, expert: expert?.model),
                                                        worktree: prepared.worktree)
             }
             guard let session = launched

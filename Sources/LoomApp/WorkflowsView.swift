@@ -41,6 +41,9 @@ struct WorkflowsView: View {
         .sheet(item: Binding(get: { workflows.launchRequest }, set: { workflows.launchRequest = $0 })) { request in
             WorkflowLaunchSheet(model: model, request: request)
         }
+        .sheet(item: Binding(get: { workflows.arenaRequest }, set: { workflows.arenaRequest = $0 })) { request in
+            ArenaLaunchSheet(model: model, request: request)
+        }
         .onChange(of: workflows.selectedWorkflowID) { model.emitEditorState() }
         .onChange(of: workflows.detail) { model.emitEditorState() }
         .onChange(of: workflows.libraryGeneration) { model.emitEditorLibrary() }
@@ -80,6 +83,7 @@ struct WorkflowsView: View {
                 LazyVStack(alignment: .leading, spacing: DefaultTheme.space(16)) {
                     proposalsSection
                     workflowsSection
+                    arenasSection
                     runsSection
                     librarySection
                 }
@@ -404,6 +408,76 @@ struct WorkflowsView: View {
         workflows.detail = .connector(added.id)
     }
 
+    /// Arenas (ADR-0026): one task, several combatants, one kept.
+    private var arenasSection: some View {
+        VStack(alignment: .leading, spacing: DefaultTheme.space(6)) {
+            header("ARENAS", systemImage: "flag.2.crossed") {
+                HoverIconButton(systemImage: "plus", help: "New arena: the same task for 2 to 4 combatants, one model each") {
+                    workflows.arenaRequest = .init()
+                }
+            }
+            if workflows.arenas.isEmpty {
+                Button { workflows.arenaRequest = .init() } label: {
+                    Text("Give one task to several models, compare, keep the best.")
+                        .themeFont(size: 11).foregroundStyle(DefaultTheme.secondaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+            ForEach(workflows.arenas.prefix(20).filter { matches($0.task, $0.combatants.map(\.name).joined(separator: " ")) }) { arena in
+                arenaRow(arena)
+            }
+        }
+    }
+
+    private func arenaRow(_ arena: Arena) -> some View {
+        let selected = workflows.detail == .arena(arena.id)
+        let status = arena.status(given: workflows.runs)
+        return HStack(alignment: .top, spacing: DefaultTheme.space(8)) {
+            Image(systemName: status == .fighting ? "circle.dotted" : status == .done ? "flag.checkered" : "checkmark.circle.fill")
+                .font(.system(size: 11))
+                .foregroundStyle(status == .fighting ? DefaultTheme.badgeColor(for: .working)
+                                 : status == .done ? DefaultTheme.badgeColor(for: .needsInput) : DefaultTheme.badgeColor(for: .idle))
+                .frame(width: 14)
+                .padding(.top, DefaultTheme.space(1))
+            VStack(alignment: .leading, spacing: DefaultTheme.space(2)) {
+                Text(arena.headline)
+                    .themeFont(size: 12, weight: .semibold).foregroundStyle(DefaultTheme.primaryText).lineLimit(1)
+                Text(arena.combatants.map(\.name).joined(separator: " vs "))
+                    .themeFont(size: 10).foregroundStyle(DefaultTheme.secondaryText).lineLimit(1)
+                HStack(spacing: DefaultTheme.space(6)) {
+                    Text(arena.startedAt.formatted(.relative(presentation: .named)))
+                    switch status {
+                    case .fighting: Text("· fighting")
+                    case .done: Text("· your choice").foregroundStyle(DefaultTheme.badgeColor(for: .needsInput))
+                    case .settled: Text(arena.combatant(arena.winnerID).map { "· kept \($0.name)" } ?? "· none kept")
+                    }
+                }
+                .themeFont(size: 10)
+                .foregroundStyle(DefaultTheme.mutedText)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, DefaultTheme.space(9)).padding(.vertical, DefaultTheme.space(7))
+        .background(selected ? DefaultTheme.surfaceRaised : DefaultTheme.surface, in: RoundedRectangle(cornerRadius: DefaultTheme.radius(6)))
+        .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(6))
+            .stroke(selected ? DefaultTheme.accent.opacity(0.6) : DefaultTheme.cardBorder, lineWidth: 1))
+        .contentShape(Rectangle())
+        .onTapGesture { workflows.detail = .arena(arena.id) }
+        .contextMenu {
+            if status == .fighting { Button("Stop all") { model.stopArena(arena.id) } }
+            Button("Same task, new arena…") { workflows.arenaRequest = .init(task: arena.task, projectID: arena.projectID) }
+            if status != .fighting {
+                Divider()
+                Button("Delete (worktrees and branches stay)", role: .destructive) {
+                    workflows.deleteArena(arena.id)
+                    if selected { workflows.detail = .workflow }
+                }
+            }
+        }
+    }
+
     private var runsSection: some View {
         VStack(alignment: .leading, spacing: DefaultTheme.space(6)) {
             header("RUNS", systemImage: "clock.arrow.circlepath") { EmptyView() }
@@ -578,6 +652,8 @@ struct WorkflowsView: View {
                     ArtifactWebView(url: URL(fileURLWithPath: path))
                 }
             }
+        case .arena(let id):
+            ArenaView(model: model, arenaID: id).id(id)
         case .expert(let id):
             ExpertEditor(model: model, expertID: id).id(id)
         case .connector(let id):
