@@ -132,13 +132,17 @@ public struct Combatant: Codable, Identifiable, Equatable, Sendable {
     public var approach: String
     /// Its run, once launched.
     public var runID: UUID?
+    /// Its figures, frozen when its run ended (ADR-0026).
+    public var stats: CombatantStats?
 
-    public init(id: UUID = UUID(), name: String, model: String, approach: String = "", runID: UUID? = nil) {
+    public init(id: UUID = UUID(), name: String, model: String, approach: String = "", runID: UUID? = nil,
+                stats: CombatantStats? = nil) {
         self.id = id
         self.name = name
         self.model = model
         self.approach = approach
         self.runID = runID
+        self.stats = stats
     }
 
     public init(from decoder: Decoder) throws {
@@ -147,7 +151,8 @@ public struct Combatant: Codable, Identifiable, Equatable, Sendable {
                   name: try c.decodeIfPresent(String.self, forKey: .name) ?? "",
                   model: try c.decodeIfPresent(String.self, forKey: .model) ?? "",
                   approach: try c.decodeIfPresent(String.self, forKey: .approach) ?? "",
-                  runID: try c.decodeIfPresent(UUID.self, forKey: .runID))
+                  runID: try c.decodeIfPresent(UUID.self, forKey: .runID),
+                  stats: try? c.decodeIfPresent(CombatantStats.self, forKey: .stats))
     }
 
     /// A model the launch sheet offers by name.

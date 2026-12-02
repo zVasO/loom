@@ -3350,6 +3350,21 @@ public final class AppModel {
 
     private var store: SessionStore?
 
+    /// A session's state changes, oldest first — an arena's working and
+    /// waiting times are read from them (ADR-0026).
+    func stateTransitions(_ id: SessionID) -> [(state: SessionState, at: Date)] {
+        ((try? store?.transitions(session: id)) ?? []).map { ($0.to, $0.at) }
+    }
+
+    /// Rows for an arena combatant's diff, by the pipeline the Git tab uses.
+    func arenaDiffRows(key: String, diff: String) async -> DiffPipeline.Rows {
+        await diffPipeline.rows(for: "arena:" + key, diff: diff)
+    }
+
+    func arenaDiffHighlights(key: String, rows: DiffPipeline.Rows, dark: Bool) async -> DiffHighlights {
+        await diffPipeline.highlights(for: "arena:" + key, rows: rows, dark: dark)
+    }
+
     /// Usage & costs: the incremental index shares loom.sqlite with the store.
     public func usageIndex() -> UsageIndex? {
         store.map { UsageIndex(store: $0) }

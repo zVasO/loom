@@ -1,4 +1,5 @@
 import Foundation
+import LoomAgents
 import LoomCore
 import LoomGit
 import LoomWorkflows
@@ -166,5 +167,78 @@ extension AppModel {
             }
         }
         return failures.isEmpty ? nil : "Not removed — " + failures.joined(separator: " · ")
+    }
+
+    // MARK: Figures (ADR-0026)
+
+    /// A run's figures, read now from claude's files and the sessions' journal.
+    func combatantStats(for run: WorkflowRun) async -> CombatantStats {
+        let ids = CombatantStats.conversationIDs(of: run)
+        var transitions: [String: [(state: SessionState, at: Date)]] = [:]
+        for id in ids.visible {
+            guard let uuid = UUID(uuidString: id) else { continue }
+            transitions[id] = stateTransitions(SessionID(uuid))
+        }
+        let all = ids.visible + ids.headless
+        // claude's files reach megabytes: read away from the main actor.
+        let read: [String: (SessionUsageSummary?, ActivityTally?)] = await Task.detached(priority: .utility) {
+            var found: [String: (SessionUsageSummary?, ActivityTally?)] = [:]
+            for id in all {
+                guard let uuid = UUID(uuidString: id) else { continue }
+                let session = SessionID(uuid)
+                guard ClaudeNativeSessions.path(for: session) != nil else { continue }
+                found[id] = (ClaudeNativeSessions.usage(for: session, tailBytes: nil), ClaudeActivity.tally(for: session))
+            }
+            return found
+        }.value
+        var conversations: [String: CombatantStats.Conversation] = [:]
+        for (id, value) in read {
+            conversations[id] = CombatantStats.Conversation(usage: value.0, tally: value.1,
+                                                            transitions: transitions[id] ?? [])
+        }
+        return CombatantStats.make(run: run, conversations: conversations)
+    }
+
+    /// Freezes a finished combatant's figures in its arena: they stay once
+    /// its worktree, or claude's files, are gone.
+    func freezeCombatantStats(ofRun runID: UUID) async {
+        guard let run = workflows.run(runID), !run.status.isActive, let arenaID = run.arenaID else { return }
+        let stats = await combatantStats(for: run)
+        guard var arena = workflows.arena(arenaID),
+              let index = arena.combatants.firstIndex(where: { $0.runID == runID }) else { return }
+        arena.combatants[index].stats = stats
+        workflows.record(arena)
+    }
+
+    /// Every combatant's figures: frozen when its run is over, read live while it works.
+    func arenaStats(_ arenaID: UUID) async -> [UUID: CombatantStats] {
+        guard let arena = workflows.arena(arenaID) else { return [:] }
+        var result: [UUID: CombatantStats] = [:]
+        for combatant in arena.combatants {
+            guard let run = combatant.runID.flatMap({ workflows.run($0) }) else { continue }
+            if !run.status.isActive, let frozen = combatant.stats {
+                result[combatant.id] = frozen
+            } else {
+                result[combatant.id] = await combatantStats(for: run)
+                if !run.status.isActive { await freezeCombatantStats(ofRun: run.id) }
+            }
+        }
+        return result
+    }
+
+    /// A combatant's diff against the arena's starting commit: from its
+    /// worktree (commits and what is left uncommitted), or from its branch
+    /// once the worktree is gone.
+    func combatantDiff(_ combatantID: UUID, in arenaID: UUID) async -> String {
+        guard let arena = workflows.arena(arenaID), let combatant = arena.combatant(combatantID),
+              let run = combatant.runID.flatMap({ workflows.run($0) }), let worktree = run.worktree else { return "" }
+        let base = worktree.baseRevision ?? arena.baseRevision
+        let git = GitService()
+        let path = URL(fileURLWithPath: worktree.path)
+        if FileManager.default.fileExists(atPath: path.path) {
+            return (try? await git.diff(from: base, to: "HEAD", in: path)) ?? ""
+        }
+        guard let repo = projectRepo(arena.projectID) else { return "" }
+        return (try? await git.diff(from: base, to: worktree.branch, in: repo)) ?? ""
     }
 }

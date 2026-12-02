@@ -54,6 +54,8 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
     public var changes: RunChanges?
     /// The arena it fights in, when it is a combatant (ADR-0026).
     public var arenaID: UUID?
+    /// Every pass of every step, as it ended, oldest first.
+    public var passes: [StepPass]
 
     public init(id: UUID = UUID(), workflow: Workflow, experts: [Expert], connectors: [Connector],
                 inputs: RunInputs, state: RunState, status: Status = .running, startedAt: Date = Date(),
@@ -62,7 +64,8 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
                 workingDirectory: String? = nil, orchestratorInstructions: String? = nil,
                 orchestratorModel: String? = nil, stepSessions: [String: String] = [:],
                 blocks: [WorkflowBlock] = [], ruleSets: [RuleSet] = [],
-                worktree: RunWorktree? = nil, changes: RunChanges? = nil, arenaID: UUID? = nil) {
+                worktree: RunWorktree? = nil, changes: RunChanges? = nil, arenaID: UUID? = nil,
+                passes: [StepPass] = []) {
         self.id = id
         self.workflow = workflow
         self.experts = experts
@@ -87,6 +90,7 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
         self.worktree = worktree
         self.changes = changes
         self.arenaID = arenaID
+        self.passes = passes
     }
 
     /// Runs saved before the orchestrator have none of its keys.
@@ -115,7 +119,8 @@ public struct WorkflowRun: Codable, Identifiable, Equatable, Sendable {
                   ruleSets: try c.decodeIfPresent([RuleSet].self, forKey: .ruleSets) ?? [],
                   worktree: try c.decodeIfPresent(RunWorktree.self, forKey: .worktree),
                   changes: try c.decodeIfPresent(RunChanges.self, forKey: .changes),
-                  arenaID: try c.decodeIfPresent(UUID.self, forKey: .arenaID))
+                  arenaID: try c.decodeIfPresent(UUID.self, forKey: .arenaID),
+                  passes: try c.decodeIfPresent([StepPass].self, forKey: .passes) ?? [])
     }
 
     /// The step a Loom session runs in this run, if any.
