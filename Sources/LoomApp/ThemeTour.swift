@@ -97,13 +97,13 @@ final class ThemeTour {
         .appearance, .themes, .documents, .projects,
     ]
     private static let screens: [String] = ["projects", "project-git", "project-files", "sessions", "chat",
-                                            "chat-agents",
+                                            "chat-agents", "chat-slash",
                                             "chat-narrow", "git-panel", "git-history", "side-panel", "context", "session-activity", "overview",
                                             "prs", "workflows", "extensions"]
         + settingsStops.map { "settings-" + $0.rawValue }
         + ["theme-import", "palette", "palette-review", "new-session", "usage", "activity"]
-    private static let coreScreens: Set<String> = ["projects", "sessions", "chat", "chat-agents", "chat-narrow",
-                                                   "git-panel",
+    private static let coreScreens: Set<String> = ["projects", "sessions", "chat", "chat-agents", "chat-slash",
+                                                   "chat-narrow", "git-panel",
                                                    "git-history", "session-activity", "activity", "overview",
                                                    "workflows", "settings-general", "settings-themes",
                                                    "theme-import", "palette", "palette-review"]
@@ -111,7 +111,7 @@ final class ThemeTour {
     /// The chat view finds and reads the conversation's file first.
     private static let settling: [String: Int] = ["sessions": 1_200, "chat": 2_500, "chat-narrow": 2_500,
                                                   "session-activity": 2_000, "activity": 2_500,
-                                                  "chat-agents": 4_000,
+                                                  "chat-agents": 4_000, "chat-slash": 4_000,
                                                   "git-panel": 1_500, "git-history": 3_500,
                                                   "project-git": 1_500, "theme-import": 2_500]
 
@@ -326,17 +326,18 @@ final class ThemeTour {
                 try? await Task.sleep(for: .milliseconds(600))
                 self?.ask("git-history")
             }
-        case "sessions", "chat", "chat-narrow", "chat-agents", "side-panel", "git-panel", "context",
-             "session-activity":
+        case "sessions", "chat", "chat-narrow", "chat-agents", "chat-slash", "side-panel", "git-panel",
+             "context", "session-activity":
             driver.show(.sessions)
             driver.select(sessions.first.map { DetailSelection.session($0) })
-            if screen == "chat" || screen == "chat-narrow" || screen == "chat-agents" {
+            if ["chat", "chat-narrow", "chat-agents", "chat-slash"].contains(screen) {
                 ask("chat")
-                if screen == "chat-agents" {
-                    // Once the conversation is read: its sub-agents' cards, open.
+                if screen == "chat-agents" || screen == "chat-slash" {
+                    // Once the conversation is read: its sub-agents' cards,
+                    // open — or a `/` in the composer, and what it offers.
                     Task { @MainActor [weak self] in
                         try? await Task.sleep(for: .milliseconds(1_800))
-                        self?.ask("chat-agents")
+                        self?.ask(screen)
                     }
                 }
                 // The fleet panel folded: the conversation gets the height
@@ -376,7 +377,9 @@ final class ThemeTour {
     /// Undoes what a screen put over the window. True when something was.
     private func leave(_ screen: String) -> Bool {
         switch screen {
-        case "chat", "chat-narrow", "chat-agents":
+        case "chat", "chat-narrow", "chat-agents", "chat-slash":
+            // The `/` typed for the picture is not left in the field.
+            if screen == "chat-slash" { ask("chat-slash-close") }
             // The screens after it are the terminal's, over the fleet panel.
             if screen == "chat-narrow" {
                 NotificationCenter.default.post(name: .loomToggleSidePanel, object: nil)
