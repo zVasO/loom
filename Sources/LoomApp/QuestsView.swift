@@ -57,6 +57,7 @@ struct QuestEmptyState: View {
     }
 }
 
+@MainActor
 enum QuestStyle {
     static func color(_ severity: QuestSeverity) -> Color {
         switch severity {
