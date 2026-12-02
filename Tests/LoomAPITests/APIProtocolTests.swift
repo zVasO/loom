@@ -115,7 +115,7 @@ struct APIProtocolTests {
             #expect(APIToolCatalog.spec(for: method).resultFormat == .content)
         }
         for method in APIMethod.allCases where !method.isBrowser {
-            #expect(method.allowsGlobalScope == !method.isWorkflow)
+            #expect(method.allowsGlobalScope == !(method.isWorkflow || method.isQuest))
             #expect(APIToolCatalog.spec(for: method).resultFormat == (method == .libraryReference ? .content : .json))
         }
     }
@@ -154,6 +154,20 @@ struct APIProtocolTests {
         #expect(APIToolCatalog.agentInstructions(browser: false).contains("loom_library_reference"))
         #expect(!APIToolCatalog.agentInstructions(browser: false, library: false).contains("loom_library"))
         #expect(!library.contains { $0.rawValue.contains("connector") }, "connectors stay the person's")
+    }
+
+    @Test("the quest tools (ADR-0027): listed for every session, the session's own token only, inert on GitHub")
+    func outilsQuete() {
+        let quest = APIMethod.allCases.filter(\.isQuest)
+        #expect(quest == [.questSubmit, .questNote])
+        for method in quest {
+            #expect(!method.allowsGlobalScope, "\(method.rawValue): a quest is the session's own PR")
+            #expect(!method.requiresGlobalScope)
+            #expect(APIToolCatalog.spec(for: method).preapprovable)
+            #expect(APIToolCatalog.spec(for: method).name.hasPrefix("loom_quest_"))
+        }
+        #expect(APIToolCatalog.tools(browser: false).contains { $0.method == .questSubmit })
+        #expect(APIToolCatalog.tools(browser: true).contains { $0.method == .questNote })
     }
 
     @Test("the workflow tools are listed for a run's sessions only, each its own")

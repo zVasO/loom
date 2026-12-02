@@ -127,6 +127,10 @@ public enum APIMethod: String, CaseIterable, Sendable {
     case libraryExpertSave = "library.expert.save"
     case libraryScheduleSave = "library.schedule.save"
     case libraryRunRequest = "library.run.request"
+    // A review quest (ADR-0027): the review session of a PR hands Loom the
+    // game it wrote, and notes what a discussion changed.
+    case questSubmit = "quest.submit"
+    case questNote = "quest.note"
 
     /// Drives the session's own browser.
     public var isBrowser: Bool { rawValue.hasPrefix("browser.") }
@@ -136,6 +140,9 @@ public enum APIMethod: String, CaseIterable, Sendable {
 
     /// Reads the workflow library, or proposes a change to it.
     public var isLibrary: Bool { rawValue.hasPrefix("library.") }
+
+    /// Writes the review quest of the caller's own PR review session.
+    public var isQuest: Bool { rawValue.hasPrefix("quest.") }
 
     /// Listing every session is the orchestrator's view: a session token,
     /// scoped to itself, never sees its neighbours.
@@ -154,7 +161,8 @@ public enum APIMethod: String, CaseIterable, Sendable {
         // The browser acts inside its project's profile — logins included.
         // A workflow method reaches the steps of the caller's own run: the
         // run is found from the session, and the global token has none.
-        !isBrowser && !isWorkflow
+        // A quest belongs to the PR the session reviews: the global token has none.
+        !isBrowser && !isWorkflow && !isQuest
     }
 
     /// A browser action whose answer ends with the page's new snapshot —

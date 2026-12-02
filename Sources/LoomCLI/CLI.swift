@@ -80,6 +80,7 @@ public enum CLI {
       loom library <tool> [json|value]      the workflow library: reference, get, workflow_get <id>,
                                             validate, workflow_save, block_save, ruleset_save,
                                             expert_save, schedule_save, run_request <id> (proposals)
+      loom quest submit|note <json>         a PR review session's quest: hand it to Loom, note a round
       loom docs                             the API reference, as Markdown
       loom mcp                              serve the API as MCP tools on stdio
 
@@ -156,6 +157,16 @@ public enum CLI {
             let name = tool.hasPrefix("loom_library_") ? tool : "loom_library_" + tool
             guard let spec = APIToolCatalog.spec(named: name), spec.method.isLibrary else {
                 throw ParseError.unknownCommand("library \(tool)")
+            }
+            return (.library(spec.method, try libraryParams(name: name,
+                                                            argument: rest.dropFirst().joined(separator: " "))),
+                    options)
+        case ("quest", _):
+            // A review quest (ADR-0027): submit or note, a JSON object each.
+            guard let tool = rest.first else { throw ParseError.missingArgument("quest tool: submit or note") }
+            let name = tool.hasPrefix("loom_quest_") ? tool : "loom_quest_" + tool
+            guard let spec = APIToolCatalog.spec(named: name), spec.method.isQuest else {
+                throw ParseError.unknownCommand("quest \(tool)")
             }
             return (.library(spec.method, try libraryParams(name: name,
                                                             argument: rest.dropFirst().joined(separator: " "))),

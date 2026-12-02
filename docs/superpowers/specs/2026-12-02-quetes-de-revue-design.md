@@ -89,8 +89,10 @@ struct Finding: Codable {            // « J'ai trouvé autre chose »
 }
 ```
 
-Table GRDB `quest` (migration `v12-quest`) avec la partie en JSON, et table
-`quest_season` (mois, points, défauts trouvés par sévérité, calibration, distinctions).
+Un fichier `review-quests.json` dans le dossier de support (`QuestStore`), un
+enregistrement par PR avec ses niveaux et leur progression. La saison du mois
+(`QuestSeason`) se calcule à la lecture depuis ces enregistrements. Le diff sur lequel
+la partie est numérotée est écrit dans `.loom-review/quest.diff` du worktree.
 
 ## Préparer une partie
 
@@ -222,7 +224,7 @@ fondus courts, pas de particules ni de balayage.
 ## Livraison
 
 1. **Le moteur** : `LoomReviewQuest` (modèle, validateur, barème), `loom_quest_submit`,
-   la commande `/review-quest`, la table GRDB. Une partie se prépare et se valide ; elle
+   la commande `/review-quest`, le fichier `review-quests.json`. Une partie se prépare et se valide ; elle
    s'affiche en lecture seule dans l'onglet PRs (pour vérifier le contenu).
 2. **L'onglet** : tableau, écrans de jeu, débrief, publication.
 3. **La discussion et la progression** : « Discuter de ce point », `loom_quest_note`,

@@ -4,6 +4,7 @@ import LoomChromium
 import LoomCore
 import LoomExtensions
 import LoomGit
+import LoomReviewQuest
 import LoomIPC
 import LoomPersistence
 import LoomSessions
@@ -1129,6 +1130,12 @@ public final class AppModel {
         UserDefaults.standard.stringArray(forKey: "loom.pr.hiddenOwners") ?? [])
     public internal(set) var hiddenRepos: Set<String> = Set(
         UserDefaults.standard.stringArray(forKey: "loom.pr.hiddenRepos") ?? [])
+    /// The review quests (ADR-0027), by PR key: what the Quests tab shows.
+    /// Read from disk the first time the tab or the API needs them.
+    public internal(set) var quests: [String: QuestRecord] = [:]
+    @ObservationIgnored var questsLoaded = false
+    /// The quest on show in the Quests tab, by key; nil shows the board.
+    public var openQuest: String?
     /// Every open PR waiting on the user's review, whatever the repository.
     public internal(set) var inbox: [GitHubService.PRSearchHit] = []
     public internal(set) var inboxLoading = false

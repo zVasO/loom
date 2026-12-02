@@ -123,6 +123,8 @@ public struct QuestProgress: Codable, Equatable, Sendable {
     public var hinted: Set<String> = []
     /// Rounds the session conceded were wrong: they count for nothing.
     public var voided: Set<String> = []
+    /// Why the session voided a round, in its words.
+    public var voidReasons: [String: String] = [:]
     public var findings: [QuestFinding] = []
     public var boss = QuestBossState()
     public var verdict: QuestRecommendation?

@@ -79,4 +79,25 @@ struct QuestScoringTests {
         let data = try JSONEncoder().encode(progress)
         #expect(try JSONDecoder().decode(QuestProgress.self, from: data) == progress)
     }
+
+    @Test("the debrief: the analysis' comments, the findings it lacks, the boss only where nothing sits")
+    func debriefComments() throws {
+        let quest = try playable()
+        var progress = QuestProgress()
+        progress.findings = [
+            QuestFinding(key: QuestLineKey(file: "Sources/Cart/Discount.swift", side: .right, number: 5),
+                         severity: .bloquant, note: "  cap 0 means no cap?  ", inAnalysis: false),
+            QuestFinding(key: QuestLineKey(file: "Sources/Cart/Discount.swift", side: .right, number: 6),
+                         severity: .mineur, note: "dropped", inAnalysis: false, kept: false),
+        ]
+        let comments = QuestDebrief.comments(quest, progress)
+        #expect(comments.filter { $0.origin == .analysis }.count == quest.comments.count)
+        let finding = try #require(comments.first { $0.origin == .finding })
+        #expect(finding.body == "cap 0 means no cap?")
+        #expect(finding.kind == .bloquant)
+        #expect(!comments.contains { $0.body == "dropped" })
+        // The analysis already comments the boss's line: no second comment there.
+        #expect(!comments.contains { $0.origin == .boss })
+        #expect(comments == comments.sorted { $0.key < $1.key })
+    }
 }

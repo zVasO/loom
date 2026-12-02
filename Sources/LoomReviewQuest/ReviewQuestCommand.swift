@@ -11,8 +11,9 @@ public enum ReviewQuestCommand {
     public static let relativePath = ".claude/commands/\(name).md"
 
     /// Where Loom writes the diff the quest is numbered against, in the
-    /// worktree: `git diff -M -U10 base...head`, hunks numbered per file.
-    public static let diffRelativePath = ".claude/review-quest/review.diff"
+    /// worktree's own Loom folder (excluded from git): `git diff -M -U10
+    /// base...head`, hunks numbered per file.
+    public static let diffRelativePath = ".loom-review/quest.diff"
 
     public static func invocation(number: Int) -> String { "/\(name) \(number)" }
 
