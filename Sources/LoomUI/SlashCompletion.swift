@@ -15,44 +15,108 @@ public enum SlashCompletion {
         return String(rest)
     }
 
-    /// The commands `query` may be, best first: those whose name starts
-    /// with it, then those it threads through as the ⌘K palette matches
-    /// (a word starts after `-`, `_` or `:`), then those whose description
-    /// holds it. Ties keep the catalog's order; an empty query keeps it all.
+    /// The commands `query` may be, best first: those whose name (or one
+    /// of its aliases) starts with it, then those it threads through as the
+    /// ⌘K palette matches (a word starts after `-`, `_` or `:`), then those
+    /// whose description holds it. Ties keep the catalog's order; an empty
+    /// query keeps it all.
     public static func matches(_ query: String, in catalog: [SlashCommand]) -> [SlashCommand] {
+        matches(query, in: Index(catalog))
+    }
+
+    /// `matches(_:in:)` over a catalog read once: what is folded for the
+    /// match is folded when the catalog arrives, not at each keystroke.
+    public static func matches(_ query: String, in index: Index) -> [SlashCommand] {
+        let catalog = index.commands
         let needle = query.lowercased()
         guard !needle.isEmpty else { return catalog }
         var prefixed: [Int] = []
         var rest: [Int] = []
-        for (index, command) in catalog.enumerated() {
-            let name = command.name.lowercased()
-            // A plugin's `name:skill` starts where its skill does, too.
-            let local = name.split(separator: ":").last.map(String.init) ?? name
-            if name.hasPrefix(needle) || local.hasPrefix(needle) {
-                prefixed.append(index)
+        for position in catalog.indices {
+            let starts = index.starts[position]
+            if starts.contains(where: { $0.hasPrefix(needle) }) {
+                prefixed.append(position)
             } else {
-                rest.append(index)
+                rest.append(position)
             }
         }
         // The exact name, then the shorter names: `/re` offers `review` before `release-notes`.
         prefixed.sort { lhs, rhs in
-            let left = catalog[lhs].name.count, right = catalog[rhs].name.count
-            let leftExact = catalog[lhs].name.lowercased() == needle
-            let rightExact = catalog[rhs].name.lowercased() == needle
+            let leftExact = index.starts[lhs].contains(needle)
+            let rightExact = index.starts[rhs].contains(needle)
             if leftExact != rightExact { return leftExact }
+            let left = catalog[lhs].name.count, right = catalog[rhs].name.count
             return left != right ? left < right : lhs < rhs
         }
-        let names = rest.map { spaced(catalog[$0].name) }
-        let details = rest.map { catalog[$0].description }
-        let ranked = CommandPalette.rankIndices(query: needle, names: names, details: details)
-            .map { rest[$0] }
-        return (prefixed + ranked).map { catalog[$0] }
+        let folded = CommandPalette.key(for: needle)
+        var threaded: [(position: Int, score: Int)] = []
+        var described: [Int] = []
+        for position in rest {
+            if let score = CommandPalette.score(folded, inKey: index.nameKeys[position]) {
+                threaded.append((position, score))
+            } else if index.details[position].contains(String(folded)) {
+                described.append(position)
+            }
+        }
+        threaded.sort { $0.score != $1.score ? $0.score > $1.score : $0.position < $1.position }
+        return (prefixed + threaded.map(\.position) + described).map { catalog[$0] }
+    }
+
+    /// A catalog as the match reads it, built once per catalog.
+    public struct Index: Sendable {
+        public let commands: [SlashCommand]
+        /// Lower-cased names a typed prefix may start: the name, its part
+        /// after a plugin's `:`, its aliases.
+        let starts: [[String]]
+        /// The name as the palette's matching reads words, folded.
+        let nameKeys: [[Character]]
+        /// The description, folded.
+        let details: [String]
+
+        public init(_ commands: [SlashCommand]) {
+            self.commands = commands
+            starts = commands.map { command in
+                var names: [String] = []
+                for name in [command.name] + command.aliases {
+                    let lowered = name.lowercased()
+                    names.append(lowered)
+                    // A plugin's `name:skill` starts where its skill does, too.
+                    if let local = lowered.split(separator: ":").last, local.count < lowered.count {
+                        names.append(String(local))
+                    }
+                }
+                return names
+            }
+            nameKeys = commands.map { CommandPalette.key(for: SlashCompletion.spaced($0.name)) }
+            details = commands.map { String(CommandPalette.key(for: $0.description)) }
+        }
     }
 
     /// The name as the palette's matching reads words: `security-review`
     /// as `security review`, so `sr` finds it.
-    private static func spaced(_ name: String) -> String {
+    static func spaced(_ name: String) -> String {
         String(name.map { "-_:".contains($0) ? " " : $0 })
+    }
+}
+
+/// The last catalog indexed and the last query answered: the composer asks
+/// several times per keystroke (the list, Return, Tab, the arrows), and
+/// only the first asking does the work.
+final class SlashMatcher {
+    private var index = SlashCompletion.Index([])
+    private var query: String?
+    private var result: [SlashCommand] = []
+
+    func matches(_ query: String, in catalog: [SlashCommand]) -> [SlashCommand] {
+        if catalog != index.commands {
+            index = SlashCompletion.Index(catalog)
+            self.query = nil
+        }
+        if query != self.query {
+            result = SlashCompletion.matches(query, in: index)
+            self.query = query
+        }
+        return result
     }
 }
 

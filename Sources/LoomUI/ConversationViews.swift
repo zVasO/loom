@@ -83,6 +83,18 @@ private extension ConversationEntry.Kind {
 
 // MARK: - The list
 
+/// Equal while what it shows is: the chat's pane is drawn again at each
+/// keystroke in its composer, and the conversation need not be. The loader
+/// is a closure and cannot be compared: it goes with the session's file,
+/// whose entries change with it.
+extension ConversationList: Equatable {
+    public static func == (lhs: ConversationList, rhs: ConversationList) -> Bool {
+        lhs.entries == rhs.entries && lhs.isWorking == rhs.isWorking && lhs.pending == rhs.pending
+            && lhs.emptyTitle == rhs.emptyTitle && lhs.emptyDetail == rhs.emptyDetail
+            && (lhs.loadAgent == nil) == (rhs.loadAgent == nil)
+    }
+}
+
 public struct ConversationList: View {
     private let entries: [ConversationEntry]
     private let isWorking: Bool
@@ -823,6 +835,8 @@ public struct ConversationComposer: View {
     /// The text the suggestions were closed on (Escape): they stay closed
     /// until it changes.
     @State private var slashDismissed: String?
+    /// Indexes the catalog once and answers each keystroke once.
+    @State private var slashMatcher = SlashMatcher()
     @FocusState private var focused: Bool
 
     /// The message field and its Send button. Return sends, Shift-Return
@@ -1025,7 +1039,7 @@ extension ConversationComposer {
     private var slashMatches: [SlashCommand] {
         guard !slashCommands.isEmpty, slashDismissed != text,
               let query = SlashCompletion.query(in: text) else { return [] }
-        return SlashCompletion.matches(query, in: slashCommands)
+        return slashMatcher.matches(query, in: slashCommands)
     }
 
     private var selectedSlashCommand: SlashCommand? {

@@ -152,6 +152,8 @@ struct SessionChatPane: View {
                              emptyTitle: "No conversation yet",
                              emptyDetail: "What you and claude say will show here. The first message can be sent from below.",
                              loadAgent: agentLoader)
+            // Not drawn again for a keystroke in the composer below.
+            .equatable()
             if let prompt {
                 ConversationPromptCard(question: prompt.question, context: prompt.context,
                                        options: prompt.options.map { .init(number: $0.number, label: $0.label) },
@@ -222,10 +224,16 @@ struct SessionChatPane: View {
             // a command written meanwhile is offered.
             let session = sessionID
             guard slashRead != session || draft.hasPrefix("/") else { return }
+            // At once, what the folders say and what claude last listed.
             let found = await model.slashCommandsDetached(for: session)
             guard !Task.isCancelled else { return }
             slashRead = session
             if found != slashCommands { slashCommands = found }
+            // Then claude's own list, the one its terminal offers, when the
+            // one kept for this folder has aged.
+            guard let listed = await model.refreshedSlashCommands(for: session),
+                  !Task.isCancelled, sessionID == session else { return }
+            if listed != slashCommands { slashCommands = listed }
         }
         .onChange(of: draft) {
             if sendFailed { sendFailed = false }
