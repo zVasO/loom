@@ -60,7 +60,10 @@ struct ChromiumEngineRulesTests {
         #expect(ChromiumAgentCore.deviceScale(width: .fit, panel: nil, initial: initial, backingScale: 1) == 1)
         #expect(ChromiumAgentCore.deviceScale(width: .css(375), panel: CGSize(width: 750, height: 800), initial: initial,
                                               backingScale: 1) == 2)
-        #expect(ChromiumAgentCore.deviceScale(width: .css(1_280), panel: nil, initial: initial, backingScale: 2) == 2)
+        #expect(ChromiumAgentCore.deviceScale(width: .css(1_280), panel: nil, initial: initial, backingScale: 2)
+                == 1.40625, "1800 screen pixels for 1280 CSS pixels, to a 1024th")
+        #expect(ChromiumAgentCore.deviceScale(width: .css(1_280), panel: CGSize(width: 640, height: 900),
+                                              initial: initial, backingScale: 2) == 1)
     }
 
     @Test("At most three live tabs: the least recently used go first, never a kept one")

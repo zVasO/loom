@@ -292,22 +292,34 @@ public struct ScreencastGeometry: Equatable, Sendable {
 
     /// The highest device scale a page is rendered at.
     public static let maxDeviceScale: CGFloat = 3
+    /// The lowest: a set width squeezed into a narrow panel. Below it the
+    /// screencast shrinks the frame instead.
+    public static let minDeviceScale: CGFloat = 0.5
+    /// A set width's scale is rounded down to this step: a binary fraction,
+    /// so the CSS size times the scale is exact and never a pixel past the
+    /// view's.
+    public static let deviceScaleStep: CGFloat = 1.0 / 1_024
 
     /// `deviceScaleFactor` for a page shown in `pageArea` (points) on a
     /// screen of `backingScale`: as many image pixels per CSS pixel as the
-    /// screen draws, so the frames are sharp. Fit (`cssWidth` nil): the
-    /// backing scale (2 on Retina). A set width scaled up into a wider
-    /// panel: times that magnification. Rounded up to a half (a divider
-    /// dragged does not re-render at every step), 1 to `maxDeviceScale`.
+    /// screen draws, so a frame is the view's own pixels and is drawn one to
+    /// one, never resampled. Fit (`cssWidth` nil): the backing scale (2 on
+    /// Retina). A set width: the screen pixels the panel gives each CSS
+    /// pixel, scaled up or down — a 1280 px page in a 640-point Retina panel
+    /// renders at 1, not at 2 then shrunk by the screencast, which blurred
+    /// and aliased every letter. `minDeviceScale` to `maxDeviceScale`.
     public static func deviceScale(backingScale: CGFloat, cssWidth: Int?, pageArea: CGSize) -> CGFloat {
         let screen = backingScale.isFinite && backingScale > 0 ? backingScale : 1
-        var magnification: CGFloat = 1
-        if let cssWidth, cssWidth > 0, pageArea.width >= 1, pageArea.width.isFinite {
-            magnification = max(1, pageArea.width / CGFloat(cssWidth))
+        let measured = pageArea.width >= 1 && pageArea.height >= 1
+            && pageArea.width.isFinite && pageArea.height.isFinite
+        guard let cssWidth, cssWidth > 0, measured else {
+            return min(maxDeviceScale, max(1, screen))
         }
-        let raw = screen * magnification
-        let halves = (raw * 2 - 0.001).rounded(.up) / 2
-        return min(maxDeviceScale, max(1, halves))
+        let css = emulatedViewport(cssWidth: cssWidth, pageArea: pageArea)
+        // Both sides within the view's pixels: the frame is drawn pixel exact.
+        let raw = min(pageArea.width * screen / CGFloat(css.width), pageArea.height * screen / CGFloat(css.height))
+        let stepped = (raw / deviceScaleStep).rounded(.down) * deviceScaleStep
+        return min(maxDeviceScale, max(minDeviceScale, stepped))
     }
 
     /// The aspect a page area that was never measured stands for (1280 × 720).

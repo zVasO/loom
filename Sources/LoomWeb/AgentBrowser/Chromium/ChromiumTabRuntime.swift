@@ -1416,10 +1416,11 @@ public final class ChromiumTabRuntime: @unchecked Sendable {
         scale / Double(normalizedScale(deviceScale))
     }
 
-    /// A device scale, 1 to 4; 1 for anything unreadable.
+    /// A device scale, 0.5 to 4; 1 for anything unreadable. Below 1: a set
+    /// width scaled down into the panel (ScreencastGeometry.deviceScale).
     static func normalizedScale(_ scale: CGFloat) -> CGFloat {
         guard scale.isFinite, scale > 0 else { return 1 }
-        return min(max(scale, 1), 4)
+        return min(max(scale, ScreencastGeometry.minDeviceScale), 4)
     }
 
     /// A viewport side in whole CSS px, 1 to 16 384.
