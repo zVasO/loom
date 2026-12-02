@@ -51,6 +51,9 @@ let package = Package(
         // Multi-agent workflows (ADR-0017): the graph, its rules and its
         // templates — pure, testable; the runner and the editor live in LoomApp.
         .target(name: "LoomWorkflows", dependencies: ["LoomCore", "LoomAPI"]),
+        // Review quests (ADR-0027): the quest a review session writes, checked
+        // against its diff, and its points — pure, testable; the tab lives in LoomApp.
+        .target(name: "LoomReviewQuest", dependencies: ["LoomGit"]),
         .executableTarget(name: "loom", dependencies: ["LoomCLI"]),
         .target(name: "LoomSessions", dependencies: ["LoomCore", "LoomTerminal", "LoomAgents", "LoomPersistence", "LoomGit"]),
         // Test adapters for the PTY seam, shared by the test targets (never shipped in the product).
@@ -63,7 +66,7 @@ let package = Package(
             dependencies: [
                 "LoomCore", "LoomAPI", "LoomUI", "LoomTerminal", "LoomAgents",
                 "LoomGit", "LoomWeb", "LoomPersistence", "LoomIPC",
-                "LoomSessions", "LoomExtensions", "LoomChromium", "LoomWorkflows",
+                "LoomSessions", "LoomExtensions", "LoomChromium", "LoomWorkflows", "LoomReviewQuest",
             ],
             resources: [.process("Resources"), .copy("WorkflowEditor")]
         ),
@@ -81,5 +84,6 @@ let package = Package(
         .testTarget(name: "LoomExtensionsTests", dependencies: ["LoomExtensions", "LoomAPI", "LoomCore"]),
         .testTarget(name: "LoomUITests", dependencies: ["LoomUI", "LoomTerminal", "LoomGit", "LoomCore"]),
         .testTarget(name: "LoomWorkflowsTests", dependencies: ["LoomWorkflows", "LoomAPI", "LoomCore"]),
+        .testTarget(name: "LoomReviewQuestTests", dependencies: ["LoomReviewQuest", "LoomGit"]),
     ]
 )

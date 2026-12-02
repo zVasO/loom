@@ -101,6 +101,8 @@ extension AppModel {
             case .libraryReference, .libraryGet, .libraryWorkflowGet, .libraryValidate, .libraryWorkflowSave,
                  .libraryBlockSave, .libraryRuleSetSave, .libraryExpertSave, .libraryScheduleSave, .libraryRunRequest:
                 return try await handleLibraryRequest(method, request, scope: scope)
+            case .questSubmit, .questNote:
+                return try await handleQuestRequest(method, request, scope: scope)
             case .badgeList:
                 return .ok(request.id, APIBadgeListResult(badges: apiBadges))
             case .badgeCreate:

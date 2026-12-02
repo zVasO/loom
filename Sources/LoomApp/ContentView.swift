@@ -109,7 +109,7 @@ struct LogoMark: View {
 }
 
 enum MainTab {
-    case projects, sessions, prs, workflows, overview, settings, extensions
+    case projects, sessions, prs, quests, workflows, overview, settings, extensions
 }
 
 /// The Sessions view's detail: a session… or the browser, as a tab
@@ -168,6 +168,10 @@ struct ContentView: View {
                 tab = .sessions
             })
             case .prs: GlobalPRsView(model: model, onOpenSession: { id in
+                selected = .session(id)
+                tab = .sessions
+            })
+            case .quests: QuestsView(model: model, onOpenSession: { id in
                 selected = .session(id)
                 tab = .sessions
             })
@@ -370,6 +374,7 @@ struct ContentView: View {
                 NavTab("Projects", icon: .folder, isActive: tab == .projects) { tab = .projects }
                 NavTab("Sessions", icon: .terminal, isActive: tab == .sessions) { tab = .sessions }
                 NavTab("PRs", icon: .gitPullRequest, isActive: tab == .prs) { tab = .prs }
+                NavTab("Quests", icon: .compass, isActive: tab == .quests) { tab = .quests }
                 NavTab("Workflows", icon: .workflow, isActive: tab == .workflows) { tab = .workflows }
                 if !model.extensions.extensions.isEmpty {
                     NavTab("Extensions", icon: .blocks, isActive: tab == .extensions) { tab = .extensions }
@@ -515,6 +520,10 @@ struct ContentView: View {
                                      title: "Go to Pull Requests",
                                      subtitle: "Every project's open PRs",
                                      section: "Navigation") { tab = .prs })
+        actions.append(PaletteAction(id: "nav.quests", icon: "safari",
+                                     title: "Go to Quests",
+                                     subtitle: "Review a pull request as a game",
+                                     section: "Navigation") { tab = .quests })
         actions.append(PaletteAction(id: "nav.overview", icon: "square.grid.2x2",
                                      title: "Open Mission Control",
                                      subtitle: "Every live session in a grid",

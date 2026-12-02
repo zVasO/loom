@@ -41,8 +41,29 @@ public enum APIToolCatalog {
         }
     }
 
-    private static let webkitCatalog = sessionTools + libraryTools + browserTools(engine: .webkit)
-    private static let chromiumCatalog = sessionTools + libraryTools + browserTools(engine: .chromium)
+    private static let webkitCatalog = sessionTools + libraryTools + questTools + browserTools(engine: .webkit)
+    private static let chromiumCatalog = sessionTools + libraryTools + questTools + browserTools(engine: .chromium)
+
+    /// A review quest (ADR-0027): what a PR's review session hands Loom. They
+    /// answer a review session only, for its own PR.
+    public static let questTools: [APIToolSpec] = [
+        APIToolSpec(
+            method: .questSubmit, name: "loom_quest_submit",
+            description: "Hands Loom the review quest you wrote for the PR this session reviews (the /review-quest "
+                + "command describes the format). Loom checks it against the diff it wrote in "
+                + ".loom-review/quest.diff and answers its errors and warnings; fix every error and "
+                + "submit again. Only a quest without errors is playable. Review sessions only.",
+            inputSchema: object(["quest": jsonObject("The whole quest, format 2.")], required: ["quest"]),
+            cliUsage: "loom quest submit '{\"quest\":{…}}'", preapprovable: true),
+        APIToolSpec(
+            method: .questNote, name: "loom_quest_note",
+            description: "During the reviewer's game: add a comment to their debrief, or void a round whose "
+                + "expected answer you found wrong (it then counts for nothing). Never posts anything to GitHub.",
+            inputSchema: object(["voidRound": string("The id of a round whose expected answer was wrong."),
+                                 "reason": string("Why, in one sentence (shown to the reviewer)."),
+                                 "comment": jsonObject("{file, line, side: R|L, kind: bloquant|suggestion|question|détail, body}.")]),
+            cliUsage: "loom quest note '{\"voidRound\":\"r2\",\"reason\":\"…\"}'", preapprovable: true),
+    ]
 
     static let sessionTools: [APIToolSpec] = [
         APIToolSpec(
@@ -430,7 +451,7 @@ public enum APIToolCatalog {
     /// a workflow run's when the session has a part in one.
     public static func tools(browser: Bool, engine: APIBrowserEngine = .webkit,
                              workflow: APIWorkflowRole? = nil, library: Bool = true) -> [APIToolSpec] {
-        let base = browser ? all(engine: engine) : sessionTools + libraryTools
+        let base = browser ? all(engine: engine) : sessionTools + libraryTools + questTools
         return (library ? base : base.filter { !$0.method.isLibrary }) + workflowTools(for: workflow)
     }
 

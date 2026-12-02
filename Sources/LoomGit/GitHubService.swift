@@ -772,6 +772,25 @@ public struct GitHubService: Sendable {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// The diff a review quest is numbered against (ADR-0027): the review
+    /// worktree's head against the merge base with the PR's base branch,
+    /// ten lines of context, renames followed — what `quest.py` reads.
+    public func reviewQuestDiff(baseBranch: String, repo: URL, worktree: URL) async throws
+        -> (diff: String, head: String) {
+        let base = try await fetchedCommit(baseBranch, in: repo)
+        let head = try await revParse("HEAD", in: worktree)
+        let data = try await runGit(["diff", "--no-color", "--no-ext-diff", "-M", "-U10", "\(base)...\(head)"],
+                                    in: worktree)
+        return (String(decoding: data, as: UTF8.self), head)
+    }
+
+    /// A file as a commit has it; nil when the commit has no such file.
+    public func file(at revision: String, path: String, in directory: URL) async -> String? {
+        guard !path.hasPrefix("-"), !path.contains(".."),
+              let data = try? await runGit(["show", "\(revision):\(path)"], in: directory) else { return nil }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     /// Fetches `ref` from origin into the repository's own FETCH_HEAD and
     /// says which commit that is — one fetch at a time per repository, so
     /// nobody reads another caller's FETCH_HEAD.
