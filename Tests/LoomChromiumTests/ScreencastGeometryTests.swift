@@ -136,7 +136,7 @@ struct ScreencastGeometryTests {
     func viewportEmule() {
         let area = CGSize(width: 600.75, height: 800.5)
         #expect(pair(ScreencastGeometry.emulatedViewport(cssWidth: nil, pageArea: area)) == [600, 800])
-        let laptop = ScreencastGeometry.emulatedViewport(cssWidth: 1_280, pageArea: CGSize(width: 600, height: 800))
+        let laptop = ScreencastGeometry.emulatedViewport(cssWidth: 1_280, pageArea: CGSize(width: 600, height: 750))
         #expect(pair(laptop) == [1_280, 1_707])
         let pinned = ScreencastGeometry.emulatedViewport(cssWidth: 1_280, pageArea: CGSize(width: 600, height: 800),
                                                          pinnedHeight: 720)
@@ -228,19 +228,40 @@ struct ScreencastGeometryTests {
         #expect(ScreencastFrameMetadata(CDPObject(["deviceWidth": -1, "deviceHeight": 720])) == nil)
     }
 
-    @Test("the page renders at the screen's density: sharp on Retina, sharper when a set width is scaled up")
+    @Test("the page renders at the screen's density: a set width at the panel's own pixels, up or down")
     func deviceScale() {
         let panel = CGSize(width: 640, height: 900)
         #expect(ScreencastGeometry.deviceScale(backingScale: 1, cssWidth: nil, pageArea: panel) == 1)
         #expect(ScreencastGeometry.deviceScale(backingScale: 2, cssWidth: nil, pageArea: panel) == 2, "Fit on Retina")
-        #expect(ScreencastGeometry.deviceScale(backingScale: 2, cssWidth: 1_280, pageArea: panel) == 2,
-                "scaled down: the screencast shrinks it into the view's pixels")
+        #expect(ScreencastGeometry.deviceScale(backingScale: 2, cssWidth: 1_280, pageArea: panel) == 1,
+                "scaled down: rendered at the panel's pixels, never shrunk by the screencast")
         #expect(ScreencastGeometry.deviceScale(backingScale: 2, cssWidth: 512, pageArea: panel) == 2.5,
-                "640 / 512 = 1.25, times 2, rounded up to a half")
+                "640 / 512 = 1.25, times 2")
+        #expect(ScreencastGeometry.deviceScale(backingScale: 2, cssWidth: 1_280, pageArea: CGSize(width: 600, height: 750))
+                == 0.9375, "1200 screen pixels for 1280 CSS pixels")
+        #expect(ScreencastGeometry.deviceScale(backingScale: 1, cssWidth: 1_920, pageArea: CGSize(width: 400, height: 800))
+                == ScreencastGeometry.minDeviceScale, "floored")
         #expect(ScreencastGeometry.deviceScale(backingScale: 2, cssWidth: 375, pageArea: CGSize(width: 1_400, height: 900))
                 == ScreencastGeometry.maxDeviceScale, "capped")
         #expect(ScreencastGeometry.deviceScale(backingScale: 0, cssWidth: nil, pageArea: .zero) == 1, "unknown screen")
         #expect(ScreencastGeometry.deviceScale(backingScale: 2, cssWidth: 800, pageArea: .zero) == 2, "never measured")
+    }
+
+    @Test("a set width scaled into the panel renders frames of the view's pixels, drawn one to one")
+    func setWidthPixelExact() {
+        for (width, area, backing) in [(1_280, CGSize(width: 600, height: 800), CGFloat(2)),
+                                       (1_280, CGSize(width: 733.5, height: 911), 2),
+                                       (1_024, CGSize(width: 517, height: 1_203), 1),
+                                       (375, CGSize(width: 501, height: 777), 2)] {
+            let scale = ScreencastGeometry.deviceScale(backingScale: backing, cssWidth: width, pageArea: area)
+            let css = ScreencastGeometry.emulatedViewport(cssWidth: width, pageArea: area)
+            // Chromium sizes the frame up to the next pixel.
+            let image = CGSize(width: (CGFloat(css.width) * scale).rounded(.up),
+                               height: (CGFloat(css.height) * scale).rounded(.up))
+            let geometry = ScreencastGeometry(viewSize: area, backingScale: backing,
+                                              device: CGSize(width: css.width, height: css.height), image: image)
+            #expect(geometry.isPixelExact, "\(width) CSS px in \(area) at \(backing)×: \(image)")
+        }
     }
 
     @Test("a frame of the view's own pixels, or a few short, is drawn one to one from the top-left")

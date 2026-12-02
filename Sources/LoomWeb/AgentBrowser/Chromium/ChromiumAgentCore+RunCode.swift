@@ -1461,7 +1461,9 @@ extension ChromiumAgentCore {
         case .viewport(let width, let height):
             await run.host.resize(.css(width))
             if let height {
+                // At the scale the resize just set: 1 would blur the panel.
                 try await page.setViewport(cssSize: CGSize(width: width, height: height),
+                                           deviceScale: page.deviceScale,
                                            deadline: Self.runCallEnd(ContinuousClock.now + .seconds(2), run))
             }
             return "null"
