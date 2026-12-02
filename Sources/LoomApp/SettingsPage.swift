@@ -494,7 +494,7 @@ struct SettingsPage: View {
                     cardDivider
                     shortcutRow("Review a pull request", key: $keyReview, shift: true, editable: true,
                                 taken: Self.fixedShiftLetters.union([keyNewSession]))
-                    detail("One letter or digit, always combined with ⌘ (and ⇧ where shown). ⌘N starts a session in the current project at once; with ⇧ the same letter asks which project first. ⌘⇧\(keyReview.uppercased()) opens the palette on \u{201C}Review code\u{201D}: paste the pull request's URL, Return starts the review. A letter another ⌘⇧ shortcut already uses (\(Self.takenList(keyNewSession))) is not taken. Menu shortcuts update immediately.")
+                    detail("One letter or digit, always combined with ⌘ (and ⇧ where shown). ⌘N starts claude at once in the workspace that has the focus (same worktree, filed in its card), or in the current project when none has it; with ⇧ the same letter asks which project first. ⌘⇧\(keyReview.uppercased()) opens the palette on \u{201C}Review code\u{201D}: paste the pull request's URL, Return starts the review. A letter another ⌘⇧ shortcut already uses (\(Self.takenList(keyNewSession))) is not taken. Menu shortcuts update immediately.")
                 }
             }
         }

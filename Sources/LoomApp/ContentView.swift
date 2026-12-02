@@ -301,7 +301,7 @@ struct ContentView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .loomNewSession)) { _ in
-            createSession(in: model.selectedProject)
+            newClaudeSession()
         }
         .onReceive(NotificationCenter.default.publisher(for: .loomNewSessionInProject)) { _ in
             // Not over the palette or a sheet: one at a time.
@@ -534,9 +534,10 @@ struct ContentView: View {
                                      run: {}))
         actions.append(PaletteAction(id: "act.newSession", icon: "plus",
                                      title: "New claude session",
-                                     subtitle: "In the current project",
+                                     subtitle: focusedWorkspace.map { "In the workspace \($0.title)" }
+                                         ?? "In the current project",
                                      section: "Actions", shortcut: "⌘N") {
-            createSession(in: model.selectedProject)
+            newClaudeSession()
         })
         actions.append(PaletteAction(id: "act.sessions.compact",
                                      icon: compactSessions ? "rectangle.grid.1x2" : "list.bullet",
@@ -735,6 +736,49 @@ struct ContentView: View {
             Task {
                 await model.resumeDormant(id)
                 selected = .session(id)
+            }
+        }
+    }
+
+    /// The workspace that has the focus: the one whose child is open in the
+    /// Sessions tab — its claude, another claude of its card, a terminal, a
+    /// browser, its Git. nil anywhere else.
+    private var focusedWorkspace: AppModel.SessionItem? {
+        guard tab == .sessions, let selected else { return nil }
+        let anchor: SessionID?
+        switch selected {
+        case .session(let id), .agentBrowser(let id), .git(let id):
+            anchor = id
+        case .webPane(let paneID):
+            anchor = model.browserPane(paneID)?.parentID
+        }
+        guard let anchor else { return nil }
+        // A terminal answers the claude it belongs to.
+        let owner = model.sessions.first { $0.id == anchor }?.parentID ?? anchor
+        if let live = model.sessions.first(where: { $0.id == owner && !$0.isShell }) {
+            return live
+        }
+        return model.dormantSessions.first { $0.id == owner }.map { record in
+            AppModel.SessionItem(id: record.id, title: record.title, state: record.state,
+                                 projectID: record.projectID, branch: record.branch,
+                                 parentID: nil, isShell: false, isDormant: true,
+                                 badges: record.badges,
+                                 nativeSessionID: record.nativeSessionID)
+        }
+    }
+
+    /// ⌘N: another claude in the workspace that has the focus — same
+    /// worktree, filed in its card, like the card's own claude icon. With no
+    /// workspace in focus, a new session in the current project.
+    private func newClaudeSession() {
+        guard let workspace = focusedWorkspace else {
+            createSession(in: model.selectedProject)
+            return
+        }
+        Task {
+            if let id = await model.launchClaude(inWorkspace: workspace) {
+                selected = .session(id)
+                tab = .sessions
             }
         }
     }
