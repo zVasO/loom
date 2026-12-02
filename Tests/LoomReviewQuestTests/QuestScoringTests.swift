@@ -66,7 +66,8 @@ struct QuestScoringTests {
     @Test("the screens: mission, prediction, rounds, boss, verdict, debrief")
     func screens() throws {
         let screens = QuestScreen.screens(for: try playable())
-        #expect(screens == [.mission, .prediction, .round(0), .round(1), .boss, .verdict, .debrief])
+        // The generated lock file lands in the quick read on its own.
+        #expect(screens == [.mission, .prediction, .round(0), .round(1), .boss, .quick, .verdict, .debrief])
     }
 
     @Test("progress survives a round trip through JSON")
