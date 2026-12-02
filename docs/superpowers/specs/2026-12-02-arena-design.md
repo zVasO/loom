@@ -65,7 +65,13 @@ struct TrialResult: Codable {
 ```
 
 Côté runs : `RunInputs.modelOverride: String?`, `RunInputs.approach: String?`,
+`RunInputs.baseRevision: String?` (le commit d'où part le worktree du run),
+`RunInputs.branchSlug: String?` (sa branche, `loom/arena-<tâche>-<combattant>`),
 `WorkflowRun.arenaID: UUID?`. Tous facultatifs, décodés absents comme avant.
+
+Dans le code, l'arène porte `workflowID: UUID?` (nil : « Combat ») et
+`trialCommand: String?` ; `Trial`, `TrialResult`, `CombatantStats` et le juge
+arrivent avec les étapes 2 et 3 de la livraison.
 
 Priorité du modèle pour une étape agent : `modelOverride` > `AgentConfig.model`
 > `Expert.model` > défaut de claude. L'orchestrateur d'un run (ADR-0018), s'il y
@@ -99,16 +105,20 @@ par combattant depuis ce commit, et démarre les runs ensemble.
 
 ## Le gabarit « Combat »
 
-Ajouté à `WorkflowTemplates`, offert dans la galerie, copié dans la bibliothèque
-au premier usage (comme les autres).
+Construit par Loom à chaque arène (`ArenaWorkflow.combat(trialCommand:)`) et
+figé dans chaque run, comme tout run fige son workflow. Il n'entre pas dans la
+bibliothèque : la commande d'épreuve fait partie de l'arène, pas du workflow.
+Son expert est le « Développeur » des gabarits ; si la bibliothèque a le sien
+(même identifiant), c'est le sien qui sert.
 
 1. **Implémenter** : session visible, expert « Développeur » (outils
    d'écriture dans le worktree), la tâche et l'approche du combattant.
 2. **Épreuve** : la commande de l'arène (`{{arena.trial}}`) dans le worktree.
 3. **Si rouge** : l'étape 1 est poursuivie (`continues`) avec la sortie de
    l'épreuve, au plus 2 fois (« ↺ ≤2× »).
-4. **Fin** : un commit de ce qui reste non commité, message tiré de la tâche,
-   pour que le diff soit stable et comparable.
+4. **Fin** : Loom commite ce qui reste non commité (message tiré de la tâche
+   et du modèle), pour que le diff soit stable et comparable. C'est fait par le
+   runner à la fin de tout run d'arène, quel que soit le workflow joué.
 
 ## Pendant le combat
 

@@ -10,7 +10,7 @@ Un agent ne rend pas deux fois le même travail, et deux modèles encore moins. 
 
 **Le modèle se choisit par combattant.** `Combatant` porte un nom, un `model` (alias `opus`, `sonnet`, `haiku` ou identifiant), et une **approche** facultative (un texte ajouté aux consignes de ses étapes). Le modèle du combattant passe devant celui de chaque étape et de chaque expert, pour toutes les étapes agents de son run (`RunInputs.modelOverride`). Deux combattants peuvent avoir le même modèle : c'est ainsi qu'on mesure la variance, ou qu'on compare deux approches.
 
-**On ne joue que des workflows sans validation humaine en cours de route.** Quatre combattants, ce serait quatre plans à valider pendant que les autres attendent. La galerie propose un gabarit « Combat » (implémenter, lancer l'épreuve, corriger jusqu'au vert dans une limite de passes, sans plan à valider). Le validateur refuse en arène un workflow qui contient une validation humaine. La personne juge une fois, à la fin, sur pièces.
+**On ne joue que des workflows sans validation humaine en cours de route.** Quatre combattants, ce serait quatre plans à valider pendant que les autres attendent. Loom joue par défaut « Combat », construit pour l'arène (implémenter, lancer l'épreuve, corriger jusqu'au vert dans une limite de passes, sans plan à valider). Le validateur refuse en arène un workflow qui contient une validation humaine. La personne juge une fois, à la fin, sur pièces.
 
 **Une épreuve commune juge chaque combattant à l'identique.** Une commande du projet (tests, lint, build), relancée par Loom dans chaque worktree une fois le combattant fini, avec son code de sortie et sa durée. Les épreuves passent l'une après l'autre par défaut (ports, bases de test), en parallèle si on le coche.
 
@@ -22,7 +22,7 @@ Alternatives rejetées : une extension (voir plus haut) ; plusieurs sessions lib
 
 ## Consequences
 
-- `RunInputs.modelOverride` et `RunInputs.approach` sont nouveaux et facultatifs : un run sans eux se décode et tourne comme avant. La priorité devient combattant, puis étape (`AgentConfig.model`), puis expert, puis le défaut de claude.
+- `RunInputs.modelOverride`, `approach`, `baseRevision` et `branchSlug` sont nouveaux et facultatifs : un run sans eux se décode et tourne comme avant. La priorité devient combattant, puis étape (`AgentConfig.model`), puis expert, puis le défaut de claude.
 - `WorkflowRun.arenaID` relie un run à son arène ; la liste des runs les regroupe sous elle.
 - Les étapes qui écrivent sont des sessions visibles : une arène de quatre, c'est quatre sessions qui peuvent demander des permissions en même temps. L'expert du gabarit « Combat » autorise d'avance l'édition et le shell dans son worktree, comme le « Développeur » de l'ADR-0021.
 - L'estimation de coût avant lancement est faite par combattant, avec le prix de son modèle, et additionnée.
