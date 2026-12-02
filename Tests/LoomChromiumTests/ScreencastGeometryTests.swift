@@ -136,7 +136,7 @@ struct ScreencastGeometryTests {
     func viewportEmule() {
         let area = CGSize(width: 600.75, height: 800.5)
         #expect(pair(ScreencastGeometry.emulatedViewport(cssWidth: nil, pageArea: area)) == [600, 800])
-        let laptop = ScreencastGeometry.emulatedViewport(cssWidth: 1_280, pageArea: CGSize(width: 600, height: 750))
+        let laptop = ScreencastGeometry.emulatedViewport(cssWidth: 1_280, pageArea: CGSize(width: 600, height: 800))
         #expect(pair(laptop) == [1_280, 1_707])
         let pinned = ScreencastGeometry.emulatedViewport(cssWidth: 1_280, pageArea: CGSize(width: 600, height: 800),
                                                          pinnedHeight: 720)
