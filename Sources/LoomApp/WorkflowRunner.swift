@@ -247,6 +247,17 @@ extension AppModel {
                 let pass = workflows.run(runID).map { planner.pass(of: id, in: $0.state) } ?? 1
                 var wentBack: WorkflowEdge?
                 updateRun(runID) { run in
+                    // The pass as it happened: what an arena's timeline and figures read (ADR-0026).
+                    let started = run.state.nodes[id]?.startedAt ?? Date()
+                    switch outcome {
+                    case .done(_, _, _, _, let session, let conversation):
+                        run.passes.append(StepPass(step: id, pass: pass, startedAt: started, finishedAt: Date(),
+                                                   sessionID: session ?? run.state.nodes[id]?.sessionID,
+                                                   claudeSessionID: conversation))
+                    case .failed:
+                        run.passes.append(StepPass(step: id, pass: pass, startedAt: started, finishedAt: Date(),
+                                                   failed: true, sessionID: run.state.nodes[id]?.sessionID))
+                    }
                     switch outcome {
                     case .done(let output, let text, let cost, let artifact, let session, let conversation):
                         let before = run.state.iterations
@@ -316,6 +327,9 @@ extension AppModel {
         }
         workflows.log("Run \(status.rawValue)\(error.map { ": \($0)" } ?? "")", run: id)
         workflows.refreshArena(ofRun: id)
+        if workflows.run(id)?.arenaID != nil {
+            Task { [weak self] in await self?.freezeCombatantStats(ofRun: id) }
+        }
         notifyOrchestrator(id, [.finished(status: status.rawValue, error: error)])
         guard let run = workflows.run(id) else { return }
         let body: String

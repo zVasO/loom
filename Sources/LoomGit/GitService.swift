@@ -118,6 +118,12 @@ public struct GitService: Sendable {
         _ = try await run(arguments, in: repo)
     }
 
+    /// What a branch changed since `base`, as a unified diff (`git diff base..ref`):
+    /// an arena's combatant, read from the repository even once its worktree is gone.
+    public func diff(from base: String, to ref: String, in repo: URL) async throws -> String {
+        try await run(["diff", "\(base)..\(ref)"], in: repo)
+    }
+
     /// Deletes a local branch, merged or not (`git branch -D`): only ever
     /// called on a branch the person chose to let go of — an arena's losers
     /// (ADR-0026). Its worktree must be gone first.
