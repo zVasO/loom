@@ -945,6 +945,10 @@ public final class AppModel {
     /// The disk decode of the PR lists and the catalog, in flight from
     /// launch until it lands — see `loadPRCaches`.
     @ObservationIgnored private var prCacheLoad: Task<Void, Never>?
+    /// What claude listed after a `/`, by working directory, and when.
+    @ObservationIgnored private var claudeCommandLists: [String: (read: Date, entries: [ClaudeCommandList.Entry])] = [:]
+    /// claude being asked for that list, by working directory: asked once at a time.
+    @ObservationIgnored private var claudeCommandAsks: [String: Task<[ClaudeCommandList.Entry]?, Never>] = [:]
     public private(set) var prLoading: Set<PRListKey> = []
     /// PRs whose review session is being prepared (worktree fetch + launch) —
     /// the UI shows progress instead of feeling frozen during the network fetch.
@@ -2766,16 +2770,43 @@ public final class AppModel {
 
     /// The chat composer's `/`: the commands and skills of the session's
     /// working directory (its worktree, else its project), the user's, the
-    /// enabled plugins', then claude's own. Two folder trees and the plugins
-    /// are read: off the main actor.
+    /// enabled plugins', then claude's own — merged with what claude itself
+    /// last listed for that folder, when it has. Two folder trees and the
+    /// plugins are read: off the main actor. Never waits on claude.
     public func slashCommandsDetached(for id: SessionID) async -> [SlashCommand] {
-        let record = (try? store?.session(id: id)) ?? nil
-        let directory = (record?.worktreePath ?? record?.projectID.flatMap { project($0)?.path })
-            .map { URL(fileURLWithPath: $0) }
+        let directory = slashDirectory(for: id)
+        let listed = directory.flatMap { claudeCommandLists[$0.path]?.entries }
         return await Task.detached(priority: .userInitiated) {
-            SlashCommandCatalog.scan(configDirectory: ClaudeStatusLine.defaultConfigDirectory,
-                                     projectDirectory: directory)
+            let scanned = SlashCommandCatalog.scan(configDirectory: ClaudeStatusLine.defaultConfigDirectory,
+                                                   projectDirectory: directory)
+            return listed.map { ClaudeCommandList.merge($0, scanned: scanned) } ?? scanned
         }.value
+    }
+
+    /// Asks claude again for its commands in the session's folder — the
+    /// list its terminal shows — when the one kept is older than `maxAge`,
+    /// and returns the composer's list with it. nil when nothing new came
+    /// (kept list still fresh, no claude, no answer). The asking goes on
+    /// if the caller stops waiting: the next `/` finds it.
+    public func refreshedSlashCommands(for id: SessionID, maxAge: TimeInterval = 60) async -> [SlashCommand]? {
+        guard let claude = claudePath, let directory = slashDirectory(for: id) else { return nil }
+        let key = directory.path
+        if let kept = claudeCommandLists[key], Date().timeIntervalSince(kept.read) < maxAge { return nil }
+        let asking = claudeCommandAsks[key] ?? Task.detached(priority: .userInitiated) {
+            await ClaudeCommandList.fetch(executable: claude, workingDirectory: directory)
+        }
+        claudeCommandAsks[key] = asking
+        let entries = await asking.value
+        claudeCommandAsks[key] = nil
+        guard let entries else { return nil }
+        claudeCommandLists[key] = (Date(), entries)
+        return await slashCommandsDetached(for: id)
+    }
+
+    private func slashDirectory(for id: SessionID) -> URL? {
+        let record = (try? store?.session(id: id)) ?? nil
+        return (record?.worktreePath ?? record?.projectID.flatMap { project($0)?.path })
+            .map { URL(fileURLWithPath: $0) }
     }
 
     /// SKL-01 at the project level: project skills (root/.claude/skills) ahead

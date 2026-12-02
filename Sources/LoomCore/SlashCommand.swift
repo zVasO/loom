@@ -31,11 +31,15 @@ public struct SlashCommand: Equatable, Hashable, Sendable, Identifiable {
     /// One of claude's own that answers with a picker or a dialog drawn in
     /// the terminal (`/model`, `/resume`): the chat cannot show it.
     public var opensInTerminal: Bool
+    /// Other names claude runs it by (`/review` for `/code-review`): typed,
+    /// they find it too.
+    public var aliases: [String]
 
     public var id: String { name }
 
     public init(name: String, description: String, argumentHint: String? = nil,
-                kind: Kind, source: Source, plugin: String? = nil, opensInTerminal: Bool = false) {
+                kind: Kind, source: Source, plugin: String? = nil, opensInTerminal: Bool = false,
+                aliases: [String] = []) {
         self.name = name
         self.description = description
         self.argumentHint = argumentHint
@@ -43,6 +47,7 @@ public struct SlashCommand: Equatable, Hashable, Sendable, Identifiable {
         self.source = source
         self.plugin = plugin
         self.opensInTerminal = opensInTerminal
+        self.aliases = aliases
     }
 
     /// What the field holds once it is chosen: the command and a space, the

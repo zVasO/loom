@@ -56,3 +56,32 @@ struct SlashCompletionTests {
         #expect(SlashCompletion.matches("zzz", in: catalog).isEmpty)
     }
 }
+
+@Suite("SlashCompletion — aliases and the index")
+struct SlashCompletionAliasTests {
+
+    @Test("an alias finds its command as its name would")
+    func alias() {
+        let catalog = [
+            SlashCommand(name: "release-notes", description: "", kind: .builtIn, source: .builtIn),
+            SlashCommand(name: "code-review", description: "", kind: .builtIn, source: .builtIn,
+                         aliases: ["review"]),
+        ]
+        #expect(SlashCompletion.matches("review", in: catalog).first?.name == "code-review")
+        #expect(SlashCompletion.matches("rev", in: catalog).first?.name == "code-review")
+    }
+
+    @Test("an index read once answers as the catalog would")
+    func index() {
+        let catalog = [
+            SlashCommand(name: "compact", description: "Summarize the conversation", kind: .builtIn, source: .builtIn),
+            SlashCommand(name: "superpowers:brainstorm", description: "", kind: .skill, source: .plugin),
+            SlashCommand(name: "security-review", description: "", kind: .builtIn, source: .builtIn),
+        ]
+        let index = SlashCompletion.Index(catalog)
+        for query in ["", "c", "brain", "sr", "summarize", "zzz"] {
+            #expect(SlashCompletion.matches(query, in: index) == SlashCompletion.matches(query, in: catalog))
+        }
+        #expect(SlashCompletion.matches("summarize", in: index).map(\.name) == ["compact"])
+    }
+}
