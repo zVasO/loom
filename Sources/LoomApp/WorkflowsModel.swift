@@ -14,6 +14,8 @@ import Observation
 final class WorkflowsModel {
     let store: WorkflowLibraryStore
     let runStore: WorkflowRunStore
+    /// Arenas (ADR-0026): groups of runs, under `<support>/arenas/`.
+    let arenaStore: ArenaStore
     /// Connector secrets: the Keychain, under `connector.<id>` — the same
     /// store as the extensions', its own namespace.
     @ObservationIgnored let secrets: SecretStore
@@ -26,6 +28,15 @@ final class WorkflowsModel {
     private(set) var ruleSets: [RuleSet] = []
     /// Newest first.
     private(set) var runs: [WorkflowRun] = []
+    /// Newest first.
+    private(set) var arenas: [Arena] = []
+    /// The arena sheet, when it is asked for; a task already known may come with it.
+    struct ArenaRequest: Identifiable, Equatable {
+        let id = UUID()
+        var task: String = ""
+        var projectID: ProjectID?
+    }
+    var arenaRequest: ArenaRequest?
     /// The workflow open in the editor.
     var selectedWorkflowID: UUID?
     /// The run whose progress the editor paints, when one is shown.
@@ -47,6 +58,8 @@ final class WorkflowsModel {
         case gallery
         case run(UUID)
         case report(UUID)
+        /// An arena's combatants side by side (ADR-0026).
+        case arena(UUID)
         case expert(UUID)
         case connector(UUID)
         case ruleSet(UUID)
@@ -73,6 +86,7 @@ final class WorkflowsModel {
     init(supportDirectory: URL, secrets: SecretStore = KeychainSecretStore()) {
         store = WorkflowLibraryStore(directory: supportDirectory.appendingPathComponent("workflows"))
         runStore = WorkflowRunStore(directory: supportDirectory.appendingPathComponent("workflow-runs"))
+        arenaStore = ArenaStore(directory: supportDirectory.appendingPathComponent("arenas"))
         self.secrets = secrets
     }
 
@@ -98,6 +112,11 @@ final class WorkflowsModel {
         removeShippedDefaults()
         reload()
         runs = runStore.load()
+        arenas = arenaStore.load().map { arena in
+            var arena = arena
+            arena.status = arena.status(given: runs)
+            return arena
+        }
         loadBuilders()
         // A run cut short by a quit is saved as such, once.
         for run in runs where run.status == .interrupted { try? runStore.save(run) }
@@ -359,6 +378,38 @@ final class WorkflowsModel {
             runs.insert(run, at: 0)
         }
         try? runStore.save(run)
+    }
+
+    // MARK: Arenas (ADR-0026)
+
+    func arena(_ id: UUID?) -> Arena? { arenas.first { $0.id == id } }
+
+    func record(_ arena: Arena) {
+        if let index = arenas.firstIndex(where: { $0.id == arena.id }) {
+            arenas[index] = arena
+        } else {
+            arenas.insert(arena, at: 0)
+        }
+        try? arenaStore.save(arena)
+    }
+
+    /// An arena and its runs leave the lists; worktrees and branches stay
+    /// where they are — they are removed from the arena, knowingly.
+    func deleteArena(_ id: UUID) {
+        guard let arena = arena(id), arena.status(given: runs) != .fighting else { return }
+        for combatant in arena.combatants { if let runID = combatant.runID { deleteRun(runID) } }
+        arenas.removeAll { $0.id == id }
+        arenaStore.delete(id)
+    }
+
+    /// An arena whose last combatant just finished moves to `done`.
+    func refreshArena(ofRun runID: UUID) {
+        guard let arenaID = run(runID)?.arenaID, var arena = arena(arenaID) else { return }
+        let status = arena.status(given: runs)
+        guard status != arena.status else { return }
+        arena.status = status
+        if status == .done, arena.finishedAt == nil { arena.finishedAt = Date() }
+        record(arena)
     }
 
     func deleteRun(_ id: UUID) {

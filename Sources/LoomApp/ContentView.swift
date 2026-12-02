@@ -625,6 +625,15 @@ struct ContentView: View {
             })
         }
 
+        // Arenas (ADR-0026): one task, several models, one kept.
+        actions.append(PaletteAction(id: "wf.arena.new", icon: "flag.2.crossed",
+                                     title: "New arena",
+                                     subtitle: "The same task for 2 to 4 combatants, a model each — compare, keep the best",
+                                     section: "Workflows") {
+            tab = .workflows
+            model.workflows.arenaRequest = .init()
+        })
+
         // Extensions (ADR-0011): open one, or run a command it contributes.
         for installed in model.extensions.readyExtensions {
             let icon = installed.manifest.icon ?? "puzzlepiece.extension"

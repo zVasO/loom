@@ -359,8 +359,9 @@ public struct CostEstimate: Equatable, Sendable, Codable {
         }
     }
 
+    /// `modelOverride`: an arena's combatant, whose model every agent step runs on (ADR-0026).
     public static func estimate(_ workflow: Workflow, experts: [Expert], defaultModel: String,
-                                blocks: [WorkflowBlock] = []) -> CostEstimate {
+                                blocks: [WorkflowBlock] = [], modelOverride: String? = nil) -> CostEstimate {
         let planner = WorkflowPlanner(workflow)
         var runs = 0
         var total: Decimal = 0
@@ -372,11 +373,13 @@ public struct CostEstimate: Equatable, Sendable, Codable {
             case .agent(let raw):
                 let config = BlockResolver.effective(raw, blocks: blocks)
                 let expert = experts.first { $0.id == config.expertID }
-                model = config.model ?? expert?.model ?? defaultModel
+                model = ModelChoice.resolve(override: modelOverride, step: config.model, expert: expert?.model,
+                                            fallback: defaultModel)
             case .forEach(let each):
                 let config = BlockResolver.effective(each.agent, blocks: blocks)
                 let expert = experts.first { $0.id == config.expertID }
-                model = config.model ?? expert?.model ?? defaultModel
+                model = ModelChoice.resolve(override: modelOverride, step: config.model, expert: expert?.model,
+                                            fallback: defaultModel)
                 items = each.itemLimit
             case .context(let config) where config.source == .jiraTicket:
                 model = "haiku"
