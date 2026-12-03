@@ -24,14 +24,14 @@ struct ExtensionToolsTests {
         return manifest
     }
 
-    private func manifest(tools: String, agents: Bool = true) -> String {
+    private func manifestJSON(tools: String, agents: Bool = true) -> String {
         #"{"id":"dev.loom.tech-watch","name":"Veille","version":"1","loomApi":1,"#
             + #""permissions":{"agents":\#(agents)},"contributes":{"tools":\#(tools)}}"#
     }
 
     @Test("tools are declared with a name, a description and an object schema — and need agents")
     func declaration() throws {
-        let manifest = try decode(manifest(tools: #"""
+        let manifest = try decode(manifestJSON(tools: #"""
             [{"name":"search","description":"Searches the articles.","readOnly":true,
               "inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}},
              {"name":"latest_digest","description":"The latest digest, as Markdown."}]
@@ -42,14 +42,14 @@ struct ExtensionToolsTests {
         #expect(manifest.permissions.agents)
 
         #expect(throws: ManifestError.self) {
-            try decode(manifest(tools: #"[{"name":"search","description":"x"}]"#, agents: false))
+            try decode(manifestJSON(tools: #"[{"name":"search","description":"x"}]"#, agents: false))
         }
         for bad in [#"[{"name":"Search","description":"x"}]"#, #"[{"name":"9x","description":"x"}]"#,
                     #"[{"name":"search","description":"  "}]"#,
                     #"[{"name":"a","description":"x"},{"name":"a","description":"y"}]"#,
                     #"[{"name":"a","description":"x","inputSchema":{"type":"string"}}]"#,
                     #"[{"name":"a"}]"#] {
-            #expect(throws: ManifestError.self, "\(bad)") { try decode(manifest(tools: bad)) }
+            #expect(throws: ManifestError.self, "\(bad)") { try decode(manifestJSON(tools: bad)) }
         }
     }
 
