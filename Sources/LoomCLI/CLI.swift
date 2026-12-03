@@ -19,6 +19,13 @@ public enum CLI {
         case badgeAdd(String)
         case badgeRemove(String)
         case badgeClear
+        /// The sidebar's sections, and where the session's workspace is filed.
+        case sectionList
+        case sectionCreate(String)
+        case sectionRename(section: String, name: String)
+        case sectionDelete(String)
+        case sectionReorder(section: String, offset: Int)
+        case sectionSet(String?)
         case sessions(includeArchived: Bool)
         /// One of the session browser's tools (ADR-0014), its parameters as JSON.
         case browser(APIMethod, JSONValue)
@@ -69,6 +76,13 @@ public enum CLI {
       loom badge add <name>                 add one badge
       loom badge remove <name>              remove one badge
       loom badge clear                      remove them all
+      loom section list                     the sidebar's sections and their workspaces
+      loom section set <section|project>    file your workspace in a section (code-review…),
+                                            or back with its project
+      loom section create <name>            a new section, empty
+      loom section rename <section> <name>  rename one of yours
+      loom section up|down <section>        move it in the sidebar
+      loom section delete <section>         its workspaces go back where they were
       loom sessions [--archived]            every session (needs --global)
       loom browser <tool> [json|value]      your session's browser: navigate localhost:5173,
                                             snapshot, click e12, press_key Enter… (loom docs)
@@ -141,6 +155,31 @@ public enum CLI {
             guard let name = rest.dropFirst().first else { throw ParseError.missingArgument("badge name") }
             return (.badgeRemove(name), options)
         case ("badge", "clear"): return (.badgeClear, options)
+        case ("section", _):
+            let verb = rest.first ?? ""
+            let tail = Array(rest.dropFirst())
+            let joined = tail.joined(separator: " ")
+            switch verb {
+            case "list", "": return (.sectionList, options)
+            case "create":
+                guard !joined.isEmpty else { throw ParseError.missingArgument("section name") }
+                return (.sectionCreate(joined), options)
+            case "rename":
+                guard let section = tail.first else { throw ParseError.missingArgument("section") }
+                let name = tail.dropFirst().joined(separator: " ")
+                guard !name.isEmpty else { throw ParseError.missingArgument("new section name") }
+                return (.sectionRename(section: section, name: name), options)
+            case "delete":
+                guard !joined.isEmpty else { throw ParseError.missingArgument("section") }
+                return (.sectionDelete(joined), options)
+            case "up", "down":
+                guard !joined.isEmpty else { throw ParseError.missingArgument("section") }
+                return (.sectionReorder(section: joined, offset: verb == "up" ? -1 : 1), options)
+            case "set":
+                guard !joined.isEmpty else { throw ParseError.missingArgument("section (or project)") }
+                return (.sectionSet(joined), options)
+            default: throw ParseError.unknownCommand("section \(verb)")
+            }
         case ("browser", _):
             guard let tool = rest.first else { throw ParseError.missingArgument("browser tool (see loom docs)") }
             let name = tool.hasPrefix("browser_") ? tool : "browser_" + tool
@@ -456,6 +495,18 @@ public enum CLI {
             return try client.call(.sessionSetBadges,
                                    APISetBadgesParams(sessionId: session,
                                                       badges: current.badges.filter { $0 != name }))
+        case .sectionList:
+            return try client.call(.sectionList, params: .object([:]))
+        case .sectionCreate(let name):
+            return try client.call(.sectionCreate, APICreateSectionParams(name: name))
+        case .sectionRename(let section, let name):
+            return try client.call(.sectionRename, APIRenameSectionParams(section: section, name: name))
+        case .sectionDelete(let section):
+            return try client.call(.sectionDelete, APISectionRef(section: section))
+        case .sectionReorder(let section, let offset):
+            return try client.call(.sectionReorder, APIReorderSectionParams(section: section, offset: Double(offset)))
+        case .sectionSet(let section):
+            return try client.call(.sessionSetSection, APISetSectionParams(sessionId: session, section: section))
         case .sessions(let includeArchived):
             return try client.call(.sessionsList,
                                    APISessionsListParams(includeArchived: includeArchived ? true : nil))

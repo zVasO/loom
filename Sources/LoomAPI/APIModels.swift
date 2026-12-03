@@ -16,10 +16,13 @@ public struct APISession: Codable, Equatable, Sendable {
     public var worktreePath: String?
     public var badges: [String]
     public var createdAt: String
+    /// The sidebar section its workspace shows in (`code-review` or one of
+    /// the user's); absent when it sits with its project.
+    public var section: String?
 
     public init(id: String, title: String, state: String, projectID: String? = nil,
                 branch: String? = nil, worktreePath: String? = nil, badges: [String],
-                createdAt: String) {
+                createdAt: String, section: String? = nil) {
         self.id = id
         self.title = title
         self.state = state
@@ -28,6 +31,7 @@ public struct APISession: Codable, Equatable, Sendable {
         self.worktreePath = worktreePath
         self.badges = badges
         self.createdAt = createdAt
+        self.section = section
     }
 }
 
@@ -97,6 +101,72 @@ public struct APICreateBadgeParams: Codable, Equatable, Sendable {
     public init(name: String, colorHex: String? = nil) {
         self.name = name
         self.colorHex = colorHex
+    }
+}
+
+/// One section of the sidebar.
+public struct APISection: Codable, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    /// CODE REVIEW: Loom's own, never renamed or deleted.
+    public var builtIn: Bool
+    /// The workspaces filed in it right now (root session ids).
+    public var workspaces: [String]
+    public init(id: String, name: String, builtIn: Bool, workspaces: [String]) {
+        self.id = id
+        self.name = name
+        self.builtIn = builtIn
+        self.workspaces = workspaces
+    }
+}
+
+/// `section.list`, and the answer of every section write.
+public struct APISectionListResult: Codable, Equatable, Sendable {
+    public var sections: [APISection]
+    public init(sections: [APISection]) { self.sections = sections }
+}
+
+/// `section.create`.
+public struct APICreateSectionParams: Codable, Equatable, Sendable {
+    public var name: String
+    public init(name: String) { self.name = name }
+}
+
+/// `section.rename`: `section` is an id or a name.
+public struct APIRenameSectionParams: Codable, Equatable, Sendable {
+    public var section: String
+    public var name: String
+    public init(section: String, name: String) {
+        self.section = section
+        self.name = name
+    }
+}
+
+/// `section.delete`: its workspaces go back where they were.
+public struct APISectionRef: Codable, Equatable, Sendable {
+    public var section: String
+    public init(section: String) { self.section = section }
+}
+
+/// `section.reorder`: -1 up, +1 down.
+public struct APIReorderSectionParams: Codable, Equatable, Sendable {
+    public var section: String
+    /// A whole number; JSON numbers are doubles on the way in.
+    public var offset: Double
+    public init(section: String, offset: Double) {
+        self.section = section
+        self.offset = offset
+    }
+}
+
+/// `session.setSection`: files the session's workspace in a section (an id or a
+/// name), or back with its project (`project`, or omitted).
+public struct APISetSectionParams: Codable, Equatable, Sendable {
+    public var sessionId: String?
+    public var section: String?
+    public init(sessionId: String? = nil, section: String? = nil) {
+        self.sessionId = sessionId
+        self.section = section
     }
 }
 

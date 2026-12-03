@@ -2151,11 +2151,71 @@ struct SessionsView: View {
         let items: [AppModel.SessionItem]
     }
 
-    /// The project's review cards, for the CODE REVIEW section.
-    private struct ReviewGroup: Identifiable {
-        let project: ProjectRecord
+    /// One project's cards inside a section (CODE REVIEW or the user's):
+    /// `project` nil for the sessions with none.
+    private struct SectionGroup: Identifiable {
+        let project: ProjectRecord?
         let items: [AppModel.SessionItem]
-        var id: ProjectID { project.id }
+        var id: String { project?.id.rawValue.uuidString ?? "none" }
+    }
+
+    /// The placement the rules give a workflow run's sessions: WORKFLOWS,
+    /// which is no section of the user's.
+    private static let workflowsPlacement = "\u{0}workflows"
+
+    /// The user's sections folded shut, by id (CODE REVIEW keeps its own switch).
+    @AppStorage("loom.sessions.foldedSections") private var foldedSectionsRaw = ""
+    /// A section being named — a new one, or one renamed — and the field's text.
+    @State private var sectionNameEdit: SectionNameEdit?
+    @State private var sectionNameText = ""
+    @State private var sectionError: String?
+    /// The section header a dragged card hovers, lit up.
+    @State private var sectionDropTarget: String?
+
+    enum SectionNameEdit: Equatable {
+        /// A new section; the card it is created from is filed in it.
+        case create(filing: SessionID?)
+        case rename(String)
+    }
+
+    private var isRenamingSection: Bool {
+        if case .rename = sectionNameEdit { return true }
+        return false
+    }
+
+    private var foldedSections: Set<String> {
+        Set(foldedSectionsRaw.split(separator: ",").map(String.init))
+    }
+
+    private func toggleSectionFold(_ id: String) {
+        var folded = foldedSections
+        if folded.contains(id) { folded.remove(id) } else { folded.insert(id) }
+        withAnimation(.easeInOut(duration: 0.15)) { foldedSectionsRaw = folded.sorted().joined(separator: ",") }
+    }
+
+    func beginSectionName(_ edit: SectionNameEdit) {
+        if case .rename(let id) = edit {
+            sectionNameText = model.workspaceSections.section(id)?.name ?? ""
+        } else {
+            sectionNameText = ""
+        }
+        sectionNameEdit = edit
+    }
+
+    private func commitSectionName() {
+        guard let edit = sectionNameEdit else { return }
+        sectionNameEdit = nil
+        do {
+            switch edit {
+            case .create(let filing):
+                let section = try model.createWorkspaceSection(named: sectionNameText)
+                if let filing { withAnimation(.hover) { model.fileWorkspace(filing, in: section.id) } }
+            case .rename(let id):
+                try model.renameWorkspaceSection(id, to: sectionNameText)
+            }
+        } catch {
+            sectionError = String(describing: error)
+        }
     }
     /// Close requested but not yet confirmed: every close cross goes through here.
     @State private var pendingClose: PendingClose?
@@ -2446,6 +2506,10 @@ struct SessionsView: View {
                         .themeFont(size: 10.5, weight: .medium, design: .monospaced, kerning: 0.53)
                         .foregroundStyle(DefaultTheme.mutedText)
                     Spacer()
+                    HoverIconButton(systemImage: "rectangle.stack.badge.plus",
+                                    help: "New section: a block of your own to file workspaces in") {
+                        beginSectionName(.create(filing: nil))
+                    }
                     sortMenu
                     HoverIconButton(systemImage: compactSessions ? "rectangle.grid.1x2" : "list.bullet",
                                     help: compactSessions ? "Show each workspace's sessions and tabs"
@@ -2472,42 +2536,48 @@ struct SessionsView: View {
                 let reviewIDs = groupReviews ? model.codeReviewSessionIDs : []
                 let runGroups = groupWorkflows ? model.workflows.sessionGroups : []
                 let workflowIDs = Set(runGroups.flatMap { [$0.orchestrator].compactMap { $0 } + $0.steps })
-                let isWorkflow = { (item: AppModel.SessionItem) -> Bool in
-                    workflowIDs.contains(item.id) || item.parentID.map(workflowIDs.contains) == true
-                }
-                // A workflow's session is filed under WORKFLOWS, even one on a PR.
-                let isReview = { (item: AppModel.SessionItem) -> Bool in
-                    !isWorkflow(item)
-                        && (reviewIDs.contains(item.id) || item.parentID.map(reviewIDs.contains) == true)
-                }
                 let createdAt = Dictionary(model.allRecords.map { ($0.id, $0.createdAt) }) { first, _ in first }
                 let byProject = Dictionary(uniqueKeysWithValues: model.projects.map {
                     ($0.id, stackItems(for: $0.id, dormant: dormant, excluding: memberOf))
                 })
                 let allOrphans = stackItems(for: nil, dormant: dormant, excluding: memberOf)
+                // Where each card shows, computed once: the section its
+                // workspace was filed in, else the rules' — a workflow's
+                // session under WORKFLOWS (even one on a PR), a PR's under
+                // CODE REVIEW — else nil, its project.
+                let sections = model.workspaceSections
+                let placement = Self.placements(model.projects.flatMap { byProject[$0.id] ?? [] } + allOrphans,
+                                                sections: sections, reviewIDs: reviewIDs,
+                                                workflowIDs: workflowIDs)
+                let withProject = { (item: AppModel.SessionItem) -> Bool in placement[item.id] == nil }
                 switch workspaceGrouping {
                 case .folder:
                     ForEach(model.projects, id: \.id) { project in
-                        let items = sortedStacks((byProject[project.id] ?? []).filter { !isReview($0) && !isWorkflow($0) },
+                        let items = sortedStacks((byProject[project.id] ?? []).filter(withProject),
                                                  createdAt: createdAt)
                         if !items.isEmpty {
                             group(project.name.uppercased(), projectID: project.id,
-                                  key: Self.groupKey(project.id)) {
+                                  key: Self.groupKey(project.id),
+                                  onDropSession: { id in
+                                      if model.projectID(ofSession: id) == project.id { model.fileWorkspace(id, in: nil) }
+                                  }) {
                                 projectStacks(items: items, group: Self.groupKey(project.id), members: members)
                             }
                         }
                     }
-                    let orphans = sortedStacks(allOrphans.filter { !isWorkflow($0) }, createdAt: createdAt)
+                    let orphans = sortedStacks(allOrphans.filter(withProject), createdAt: createdAt)
                     if !orphans.isEmpty {
-                        group("NO PROJECT", projectID: nil, key: Self.groupKey(nil)) {
+                        group("NO PROJECT", projectID: nil, key: Self.groupKey(nil),
+                              onDropSession: { id in
+                                  if model.project(model.projectID(ofSession: id)) == nil { model.fileWorkspace(id, in: nil) }
+                              }) {
                             projectStacks(items: orphans, group: Self.groupKey(nil), members: members)
                         }
                     }
                 case .flat:
                     // One list, every project mixed: each card names its own.
                     let all = sortedStacks(
-                        (model.projects.flatMap { byProject[$0.id] ?? [] } + allOrphans)
-                            .filter { !isReview($0) && !isWorkflow($0) },
+                        (model.projects.flatMap { byProject[$0.id] ?? [] } + allOrphans).filter(withProject),
                         createdAt: createdAt)
                     if !all.isEmpty {
                         VStack(alignment: .leading, spacing: DefaultTheme.space(compactSessions ? 3 : 6)) {
@@ -2515,14 +2585,17 @@ struct SessionsView: View {
                         }
                     }
                 }
-                let reviewGroups = model.projects.compactMap { project -> ReviewGroup? in
-                    let items = (byProject[project.id] ?? []).filter(isReview)
-                    return items.isEmpty ? nil : ReviewGroup(project: project, items: items)
+                // The user's sections, always shown (an empty one is a place
+                // to drop a card); CODE REVIEW once it holds something.
+                ForEach(sections.all) { section in
+                    let groups = Self.sectionGroups(section.id, projects: model.projects, byProject: byProject,
+                                                    orphans: allOrphans, placement: placement)
+                    if section.id != WorkspaceSections.codeReviewID || !groups.isEmpty {
+                        sectionView(section, groups: groups, createdAt: createdAt, members: members)
+                    }
                 }
-                if !reviewGroups.isEmpty {
-                    codeReviewSection(reviewGroups, createdAt: createdAt, members: members)
-                }
-                let workflowItems = (byProject.values.flatMap { $0 } + allOrphans).filter(isWorkflow)
+                let workflowItems = (byProject.values.flatMap { $0 } + allOrphans)
+                    .filter { placement[$0.id] == Self.workflowsPlacement }
                 let workflowGroups = Self.workflowGroups(runGroups, items: workflowItems)
                 if !workflowGroups.isEmpty {
                     workflowsSection(workflowGroups, members: members)
@@ -2541,6 +2614,25 @@ struct SessionsView: View {
                 renameTarget = nil
             }
             Button("Cancel", role: .cancel) { renameTarget = nil }
+        }
+        .alert(Text(isRenamingSection ? "Rename section" : "New section"),
+               isPresented: Binding(
+                   get: { sectionNameEdit != nil },
+                   set: { if !$0 { sectionNameEdit = nil } })) {
+            TextField("Name", text: $sectionNameText)
+            Button(isRenamingSection ? "Rename" : "Create") {
+                commitSectionName()
+            }
+            Button("Cancel", role: .cancel) { sectionNameEdit = nil }
+        } message: {
+            Text("Sections sit below your projects; a workspace filed in one keeps running as before.")
+        }
+        .alert("Section", isPresented: Binding(
+            get: { sectionError != nil },
+            set: { if !$0 { sectionError = nil } })) {
+            Button("OK", role: .cancel) { sectionError = nil }
+        } message: {
+            Text(sectionError ?? "")
         }
     }
 
@@ -2745,7 +2837,8 @@ struct SessionsView: View {
                 onClose: {
                     confirmCloseWorkspace(item, members: members, shells: shells,
                                           dormantShells: dormantShells, panes: panes)
-                })
+                },
+                onNewSection: { beginSectionName(.create(filing: item.id)) })
                 .equatable()
                 .stackChrome(isSelected: cardSelected)
             // One row per child — none at all when the workspace is reduced
@@ -3069,11 +3162,15 @@ struct SessionsView: View {
     /// sessions keep running); tightened gap between the stacks.
     /// `key`: what the fold is remembered by — a project's name can title a
     /// group in the projects and another in CODE REVIEW.
+    /// `onDropSession`: a card dropped on the title — a project's group
+    /// takes its own workspaces back from a section.
     @ViewBuilder
     private func group(_ title: String, projectID: ProjectID?, key: String? = nil,
+                       onDropSession: ((SessionID) -> Void)? = nil,
                        @ViewBuilder content: () -> some View) -> some View {
         let foldKey = key ?? title
         let collapsed = collapsedGroups.contains(foldKey)
+        let targeted = onDropSession != nil && sectionDropTarget == foldKey
         VStack(alignment: .leading, spacing: DefaultTheme.space(compactSessions ? 3 : 6)) {
             HStack {
                 Button {
@@ -3088,7 +3185,7 @@ struct SessionsView: View {
                         Text(title)
                             .themeFont(size: 10.5, weight: .medium, design: .monospaced, kerning: 0.53)
                     }
-                    .foregroundStyle(DefaultTheme.mutedText)
+                    .foregroundStyle(targeted ? DefaultTheme.accentInk : DefaultTheme.mutedText)
                     .contentShape(Rectangle())
                     .hoverBrightness(0.2)
                 }
@@ -3102,6 +3199,9 @@ struct SessionsView: View {
                 }
             }
             .padding(.horizontal, DefaultTheme.space(2))
+            .contentShape(Rectangle())
+            .modifier(OptionalSessionDrop(key: foldKey, dragged: $draggedSession,
+                                          targeted: $sectionDropTarget, file: onDropSession))
             if !collapsed {
                 content()
             }
@@ -3175,25 +3275,77 @@ struct SessionsView: View {
         }
     }
 
-    /// The sessions born in the PR tab, below a separator: one fold for the
-    /// whole section, then the same workspaces as above, grouped and sorted
-    /// by the same menu — one group per project, or a single list.
-    private func codeReviewSection(_ groups: [ReviewGroup], createdAt: [SessionID: Date],
-                                   members: [SessionID: [AppModel.SessionItem]]) -> some View {
+    /// Each card's place, when it is not with its project: a section id, or
+    /// `workflowsPlacement`. A terminal goes where its session goes.
+    private static func placements(_ items: [AppModel.SessionItem], sections: WorkspaceSections,
+                                   reviewIDs: Set<SessionID>, workflowIDs: Set<SessionID>) -> [SessionID: String] {
+        var placed: [SessionID: String] = [:]
+        for item in items {
+            let root = item.parentID ?? item.id
+            var automatic: String?
+            if workflowIDs.contains(root) {
+                automatic = workflowsPlacement
+            } else if reviewIDs.contains(root) || reviewIDs.contains(item.id) {
+                automatic = WorkspaceSections.codeReviewID
+            }
+            if let place = sections.placement(of: root, automatic: automatic) { placed[item.id] = place }
+        }
+        return placed
+    }
+
+    /// A section's cards, one group per project in the projects' order,
+    /// then the ones with no project.
+    private static func sectionGroups(_ sectionID: String, projects: [ProjectRecord],
+                                      byProject: [ProjectID: [AppModel.SessionItem]],
+                                      orphans: [AppModel.SessionItem],
+                                      placement: [SessionID: String]) -> [SectionGroup] {
+        let inSection = { (item: AppModel.SessionItem) -> Bool in placement[item.id] == sectionID }
+        var groups = projects.compactMap { project -> SectionGroup? in
+            let items = (byProject[project.id] ?? []).filter(inSection)
+            return items.isEmpty ? nil : SectionGroup(project: project, items: items)
+        }
+        let loose = orphans.filter(inSection)
+        if !loose.isEmpty { groups.append(SectionGroup(project: nil, items: loose)) }
+        return groups
+    }
+
+    /// A drag group inside a section — CODE REVIEW keeps its old keys, so
+    /// its folds survive.
+    private static func sectionGroupKey(_ sectionID: String, project: ProjectID?) -> String {
+        sectionID == WorkspaceSections.codeReviewID
+            ? groupKey(project, review: true)
+            : "section:\(sectionID):" + (project?.rawValue.uuidString ?? "none")
+    }
+
+    /// A section below a separator — CODE REVIEW or one of the user's: one
+    /// fold for the whole section, then the same workspaces as above,
+    /// grouped and sorted by the same menu — one group per project, or a
+    /// single list. A card dragged onto its head is filed in it.
+    private func sectionView(_ section: WorkspaceSection, groups: [SectionGroup],
+                             createdAt: [SessionID: Date],
+                             members: [SessionID: [AppModel.SessionItem]]) -> some View {
+        let isReview = section.id == WorkspaceSections.codeReviewID
+        let folded = isReview ? reviewsFolded : foldedSections.contains(section.id)
         let count = groups.reduce(0) { $0 + $1.items.filter { !$0.isShell }.count }
+        let targeted = sectionDropTarget == section.id
         return VStack(alignment: .leading, spacing: DefaultTheme.space(10)) {
             Divider().overlay(DefaultTheme.cardBorder)
                 .padding(.top, DefaultTheme.space(4))
             Button {
-                withAnimation(.easeInOut(duration: 0.15)) { reviewsFolded.toggle() }
+                if isReview {
+                    withAnimation(.easeInOut(duration: 0.15)) { reviewsFolded.toggle() }
+                } else {
+                    toggleSectionFold(section.id)
+                }
             } label: {
                 HStack(spacing: DefaultTheme.space(6)) {
                     Image(systemName: "chevron.down")
                         .font(.system(size: 8, weight: .bold))
-                        .rotationEffect(.degrees(reviewsFolded ? -90 : 0))
-                    AppIcon("checklist", size: 11)
-                    Text("CODE REVIEW")
+                        .rotationEffect(.degrees(folded ? -90 : 0))
+                    AppIcon(isReview ? "checklist" : "rectangle.stack", size: 11)
+                    Text(section.name.uppercased())
                         .themeFont(size: 10.5, weight: .medium, design: .monospaced, kerning: 0.53)
+                        .lineLimit(1)
                     Text("\(count)")
                         .themeFont(size: 9, weight: .semibold, design: .monospaced)
                         .foregroundStyle(DefaultTheme.secondaryText)
@@ -3201,37 +3353,122 @@ struct SessionsView: View {
                         .background(DefaultTheme.surfaceRaised, in: Capsule())
                     Spacer()
                 }
-                .foregroundStyle(DefaultTheme.mutedText)
+                .foregroundStyle(targeted ? DefaultTheme.accentInk : DefaultTheme.mutedText)
+                .padding(.vertical, DefaultTheme.space(2))
+                .background {
+                    if targeted {
+                        RoundedRectangle(cornerRadius: DefaultTheme.radius(6))
+                            .fill(DefaultTheme.accent.opacity(0.08))
+                            .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(6))
+                                .stroke(DefaultTheme.accent, lineWidth: 1))
+                    }
+                }
                 .contentShape(Rectangle())
                 .hoverBrightness(0.2)
             }
             .buttonStyle(.plain)
             .padding(.horizontal, DefaultTheme.space(2))
-            .help("Sessions opened from the PRs tab")
+            .help(isReview ? "Sessions opened from the PRs tab, and the workspaces you move here"
+                           : "Your section: move a workspace here from its menu (Move to), or drag it onto this title")
+            .onDrop(of: [.text], delegate: SectionDropDelegate(
+                section: section.id, dragged: $draggedSession, targeted: $sectionDropTarget,
+                file: { id in withAnimation(.hover) { model.fileWorkspace(id, in: section.id) } }))
             .contextMenu {
-                Button("Show them with their projects") { groupReviews = false }
+                if isReview {
+                    Button("Show PR Sessions with Their Projects") { groupReviews = false }
+                } else {
+                    Button("Rename…") { beginSectionName(.rename(section.id)) }
+                    Button("Move Up") { _ = try? model.reorderWorkspaceSection(section.id, by: -1) }
+                        .disabled(model.workspaceSections.custom.first?.id == section.id)
+                    Button("Move Down") { _ = try? model.reorderWorkspaceSection(section.id, by: 1) }
+                        .disabled(model.workspaceSections.custom.last?.id == section.id)
+                    Divider()
+                    Button("Delete Section") {
+                        withAnimation(.hover) { _ = try? model.deleteWorkspaceSection(section.id) }
+                    }
+                }
+                Divider()
+                Button("New Section…") { beginSectionName(.create(filing: nil)) }
             }
-            if !reviewsFolded {
-                switch workspaceGrouping {
-                case .folder:
-                    ForEach(groups) { review in
-                        group(review.project.name.uppercased(), projectID: nil,
-                              key: Self.groupKey(review.project.id, review: true)) {
-                            projectStacks(items: sortedStacks(review.items, createdAt: createdAt),
-                                          group: Self.groupKey(review.project.id, review: true),
+            if !folded {
+                if groups.isEmpty {
+                    Text("Empty — move a workspace here from its menu (Move to), or drag it onto this title.")
+                        .themeFont(size: 11)
+                        .foregroundStyle(DefaultTheme.mutedText)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, DefaultTheme.space(2))
+                } else {
+                    switch workspaceGrouping {
+                    case .folder:
+                        ForEach(groups) { sectionGroup in
+                            let key = Self.sectionGroupKey(section.id, project: sectionGroup.project?.id)
+                            group(sectionGroup.project?.name.uppercased() ?? "NO PROJECT", projectID: nil, key: key) {
+                                projectStacks(items: sortedStacks(sectionGroup.items, createdAt: createdAt),
+                                              group: key, members: members)
+                            }
+                        }
+                    case .flat:
+                        VStack(alignment: .leading, spacing: DefaultTheme.space(compactSessions ? 3 : 6)) {
+                            projectStacks(items: sortedStacks(groups.flatMap(\.items), createdAt: createdAt),
+                                          group: isReview ? "review:all" : "section:\(section.id):all",
                                           members: members)
                         }
-                    }
-                case .flat:
-                    VStack(alignment: .leading, spacing: DefaultTheme.space(compactSessions ? 3 : 6)) {
-                        projectStacks(items: sortedStacks(groups.flatMap(\.items), createdAt: createdAt),
-                                      group: "review:all", members: members)
                     }
                 }
             }
         }
     }
 
+}
+
+/// A group title that takes dropped cards, when it has something to do with them.
+struct OptionalSessionDrop: ViewModifier {
+    let key: String
+    @Binding var dragged: DraggedSession?
+    @Binding var targeted: String?
+    let file: ((SessionID) -> Void)?
+
+    func body(content: Content) -> some View {
+        if let file {
+            content.onDrop(of: [.text], delegate: SectionDropDelegate(
+                section: key, dragged: $dragged, targeted: $targeted,
+                file: { id in withAnimation(.hover) { file(id) } }))
+        } else {
+            content
+        }
+    }
+}
+
+/// A workspace card dropped on a section's title (or a project's): filed
+/// there, wherever it came from — unlike the reorder, which never leaves
+/// its group.
+struct SectionDropDelegate: DropDelegate {
+    let section: String
+    @Binding var dragged: DraggedSession?
+    @Binding var targeted: String?
+    let file: (SessionID) -> Void
+
+    func validateDrop(info: DropInfo) -> Bool { dragged != nil }
+
+    func dropEntered(info: DropInfo) {
+        if dragged != nil { targeted = section }
+    }
+
+    func dropExited(info: DropInfo) {
+        if targeted == section { targeted = nil }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: dragged != nil ? .move : .forbidden)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        targeted = nil
+        guard let id = dragged?.id else { return false }
+        dragged = nil
+        file(id)
+        return true
+    }
 }
 
 /// Selection of a stack element: inset accent outline, tinted background — like
@@ -3893,6 +4130,33 @@ struct PulsingDot: View {
 /// hover, one icon per kind of thing the workspace can open (claude, a
 /// terminal, a browser, Git), then the cross that closes the whole
 /// workspace. Its children are the rows below it, each with its cross alone.
+/// "Move to": the sidebar section a workspace is filed in — with its
+/// project, CODE REVIEW, or one of the user's — and a new one on the spot.
+struct SectionMenu: View {
+    let model: AppModel
+    let sessionID: SessionID
+    let onNewSection: () -> Void
+
+    var body: some View {
+        let current = model.sectionPlacement(of: sessionID)
+        Menu("Move to") {
+            choice("With its project", section: nil, current: current)
+            Divider()
+            ForEach(model.workspaceSections.all) { section in
+                choice(section.name, section: section.id, current: current)
+            }
+            Divider()
+            Button("New Section…", action: onNewSection)
+        }
+    }
+
+    private func choice(_ title: String, section: String?, current: String?) -> some View {
+        Toggle(title, isOn: Binding(
+            get: { current == section },
+            set: { _ in withAnimation(.hover) { model.fileWorkspace(sessionID, in: section) } }))
+    }
+}
+
 struct SidebarSessionCard: View, Equatable {
     let model: AppModel
     let item: AppModel.SessionItem
@@ -3917,6 +4181,8 @@ struct SidebarSessionCard: View, Equatable {
     let onRename: () -> Void
     let onArchive: () -> Void
     let onClose: () -> Void
+    /// "Move to › New Section…": a section named on the spot, the card filed in it.
+    var onNewSection: () -> Void = {}
     @State private var hovered = false
 
     /// What the card SHOWS decides whether it re-runs; the actions capture
@@ -4016,6 +4282,7 @@ struct SidebarSessionCard: View, Equatable {
         .help(compact ? compactSummary : "")
         .contextMenu {
             BadgeMenu(model: model, sessionID: item.id, current: item.badges)
+            SectionMenu(model: model, sessionID: item.id, onNewSection: onNewSection)
             Button("Rename…", action: onRename)
             if let collapse {
                 Button(collapse == .collapse ? "Reduce to Title" : "Show Details", action: onToggleCollapse)

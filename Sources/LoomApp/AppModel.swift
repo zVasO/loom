@@ -691,6 +691,9 @@ public final class AppModel {
             let before = sessionOrder
             sessionOrder.prune(keeping: known)
             if sessionOrder != before { saveSessionOrder() }
+            let sectionsBefore = workspaceSections
+            workspaceSections.prune(keeping: known)
+            if workspaceSections != sectionsBefore { saveWorkspaceSections() }
             // A member whose session or workspace is gone for good leaves the map.
             let staleMembers = workspaceMembers.filter { !known.contains($0.key) || !known.contains($0.value) }
             if !staleMembers.isEmpty {
@@ -2411,6 +2414,14 @@ public final class AppModel {
     public func moveSession(_ dragged: SessionID, onto target: SessionID, within visible: [SessionID]) {
         if sessionOrder.move(dragged, onto: target, within: visible) { saveSessionOrder() }
     }
+
+    /// The sidebar's sections and where each workspace is filed
+    /// (WorkspaceSectionsModel.swift) — a display preference like the order.
+    public internal(set) var workspaceSections: WorkspaceSections = {
+        guard let data = UserDefaults.standard.data(forKey: "loom.sessions.sections"),
+              let saved = try? JSONDecoder().decode(WorkspaceSections.self, from: data) else { return WorkspaceSections() }
+        return saved
+    }()
 
     private func saveSessionOrder() {
         UserDefaults.standard.set(sessionOrder.ids.map(\.rawValue.uuidString),
