@@ -109,6 +109,47 @@ public enum APIToolCatalog {
                                 required: ["name"]),
             cliUsage: "loom badge create <name> [--color #RRGGBB]", preapprovable: true),
         APIToolSpec(
+            method: .sectionList, name: "loom_section_list",
+            description: "The sections of Loom's Workspaces sidebar, in display order: the person's own, then "
+                + "Code review (built in). Each lists the workspaces filed in it (root session ids). A workspace "
+                + "outside every section sits with its project.",
+            inputSchema: object([:]),
+            cliUsage: "loom section list", preapprovable: true),
+        APIToolSpec(
+            method: .sessionSetSection, name: "loom_session_set_section",
+            description: "Files the session's workspace (its card, with every session, terminal and browser in it) "
+                + "in a sidebar section — an id or a name from loom_section_list, `code-review` for Code review — "
+                + "or back with its project (`project`, or section omitted). Display only: nothing runs or stops. "
+                + "A session filed explicitly stays there, even a PR review the rules would put in Code review.",
+            inputSchema: object(["sessionId": sessionIdProperty,
+                                 "section": string("Section id or name; `project` (or omitted) = back with its project.")]),
+            cliUsage: "loom section set <section|project>", preapprovable: true),
+        APIToolSpec(
+            method: .sectionCreate, name: "loom_section_create",
+            description: "Adds a section to the Workspaces sidebar, empty, after the person's other sections. "
+                + "Fails with `conflict` when the name exists. Prefer an existing section.",
+            inputSchema: object(["name": string("One short line (32 characters at most).")], required: ["name"]),
+            cliUsage: "loom section create <name>", preapprovable: true),
+        APIToolSpec(
+            method: .sectionRename, name: "loom_section_rename",
+            description: "Renames one of the person's sections. Code review cannot be renamed.",
+            inputSchema: object(["section": string("Section id or current name."),
+                                 "name": string("The new name.")], required: ["section", "name"]),
+            cliUsage: "loom section rename <section> <new name>", preapprovable: false),
+        APIToolSpec(
+            method: .sectionReorder, name: "loom_section_reorder",
+            description: "Moves one of the person's sections up (negative offset) or down (positive) in the "
+                + "sidebar. Code review stays last.",
+            inputSchema: object(["section": string("Section id or name."),
+                                 "offset": number("Places to move: -1 up, 1 down.")], required: ["section", "offset"]),
+            cliUsage: "loom section up|down <section>", preapprovable: true),
+        APIToolSpec(
+            method: .sectionDelete, name: "loom_section_delete",
+            description: "Deletes one of the person's sections. Its workspaces go back where they would be "
+                + "without it (their project, or Code review for a PR's sessions); nothing is closed.",
+            inputSchema: object(["section": string("Section id or name.")], required: ["section"]),
+            cliUsage: "loom section delete <section>", preapprovable: false),
+        APIToolSpec(
             method: .sessionsList, name: "loom_sessions_list",
             description: "Every session Loom knows, archived ones on request. Needs the global token: "
                 + "a session token is refused with `forbidden`.",
@@ -478,7 +519,9 @@ public enum APIToolCatalog {
     own session and set its badges so the person supervising sees where you are \
     (for instance `review` when you are ready for one). You cannot change your \
     session's state, start or stop sessions, or touch other sessions with your \
-    own token. Prefer badges from the catalog over creating new ones.
+    own token. Prefer badges from the catalog over creating new ones. The person \
+    files workspaces in sidebar sections (Code review and their own): when they ask, \
+    file yours with loom_session_set_section.
     """
 
     static func browserInstructions(engine: APIBrowserEngine) -> String {

@@ -84,6 +84,14 @@ public enum APIMethod: String, CaseIterable, Sendable {
     case sessionSetBadges = "session.setBadges"
     case badgeList = "badge.list"
     case badgeCreate = "badge.create"
+    // The sidebar's sections (CODE REVIEW and the user's own): where a
+    // workspace is filed — display only, like a badge.
+    case sectionList = "section.list"
+    case sectionCreate = "section.create"
+    case sectionRename = "section.rename"
+    case sectionDelete = "section.delete"
+    case sectionReorder = "section.reorder"
+    case sessionSetSection = "session.setSection"
     // The session's own browser (ADR-0014), Playwright MCP's tool surface.
     case browserNavigate = "browser.navigate"
     case browserNavigateBack = "browser.navigateBack"

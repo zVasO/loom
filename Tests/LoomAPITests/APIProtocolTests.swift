@@ -185,6 +185,23 @@ struct APIProtocolTests {
         #expect(APIToolCatalog.markdown().contains("## `workflow.step.rerun`"))
     }
 
+    @Test("sections: listed with the session tools; filing and creating run without asking, renaming and deleting do not")
+    func outilsSections() throws {
+        let names = APIToolCatalog.tools(browser: false, library: false).map(\.name)
+        for name in ["loom_section_list", "loom_session_set_section", "loom_section_create",
+                     "loom_section_rename", "loom_section_reorder", "loom_section_delete"] {
+            #expect(names.contains(name), "\(name) is listed")
+        }
+        #expect(APIToolCatalog.spec(for: .sessionSetSection).preapprovable)
+        #expect(!APIToolCatalog.spec(for: .sectionDelete).preapprovable)
+        #expect(!APIToolCatalog.spec(for: .sectionRename).preapprovable)
+        #expect(APIMethod.sessionSetSection.allowsGlobalScope && !APIMethod.sessionSetSection.requiresGlobalScope)
+        let params = try APIRequest(id: "r", method: .sessionSetSection,
+                                    params: .object(["section": .string("code-review")]))
+            .decodeParams(APISetSectionParams.self)
+        #expect(params.section == "code-review" && params.sessionId == nil)
+    }
+
     @Test("browser tools off: none listed, none pre-approved, nothing said about them")
     func catalogueSansNavigateur() {
         #expect(!APIToolCatalog.tools(browser: false).contains { $0.method.isBrowser })

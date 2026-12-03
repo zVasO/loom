@@ -103,6 +103,43 @@ extension AppModel {
                 return try await handleLibraryRequest(method, request, scope: scope)
             case .questSubmit, .questNote:
                 return try await handleQuestRequest(method, request, scope: scope)
+            case .sectionList:
+                return .ok(request.id, apiSections)
+            case .sectionCreate:
+                let params = try request.decodeParams(APICreateSectionParams.self)
+                try sectionWrite { _ = try createWorkspaceSection(named: params.name) }
+                return .ok(request.id, apiSections)
+            case .sectionRename:
+                let params = try request.decodeParams(APIRenameSectionParams.self)
+                try sectionWrite { _ = try renameWorkspaceSection(params.section, to: params.name) }
+                return .ok(request.id, apiSections)
+            case .sectionDelete:
+                let params = try request.decodeParams(APISectionRef.self)
+                try sectionWrite { _ = try deleteWorkspaceSection(params.section) }
+                return .ok(request.id, apiSections)
+            case .sectionReorder:
+                let params = try request.decodeParams(APIReorderSectionParams.self)
+                guard params.offset.isFinite, params.offset == params.offset.rounded(),
+                      abs(params.offset) <= 1_000 else {
+                    throw APIError(code: .invalidParams, message: "offset is a whole number of places")
+                }
+                try sectionWrite { try reorderWorkspaceSection(params.section, by: Int(params.offset)) }
+                return .ok(request.id, apiSections)
+            case .sessionSetSection:
+                let params = try request.decodeParams(APISetSectionParams.self)
+                let id = try targetSession(scope, named: params.sessionId)
+                guard allRecords.contains(where: { $0.id == id }) || sessions.contains(where: { $0.id == id }) else {
+                    throw APIError(code: .notFound, message: "no session \(id.rawValue.uuidString)")
+                }
+                if WorkspaceSections.meansProject(params.section) {
+                    fileWorkspace(id, in: nil)
+                } else if let ref = params.section, let section = workspaceSections.section(ref) {
+                    fileWorkspace(id, in: section.id)
+                } else {
+                    throw APIError(code: .notFound,
+                                   message: "no section \(params.section ?? "") (see loom_section_list)")
+                }
+                return .ok(request.id, try apiSession(id))
             case .badgeList:
                 return .ok(request.id, APIBadgeListResult(badges: apiBadges))
             case .badgeCreate:
@@ -160,7 +197,30 @@ extension AppModel {
         }
     }
 
+    /// A section write, its problems as the API's errors.
+    private func sectionWrite(_ write: () throws -> Void) throws {
+        do {
+            try write()
+        } catch let problem as WorkspaceSections.Problem {
+            switch problem {
+            case .nameTaken, .full: throw APIError(code: .conflict, message: problem.description)
+            case .notFound: throw APIError(code: .notFound, message: problem.description)
+            case .emptyName, .nameTooLong, .builtIn: throw APIError(code: .invalidParams, message: problem.description)
+            }
+        }
+    }
+
     // MARK: - Projections
+
+    /// Every section, in display order, with the workspaces filed in it.
+    private var apiSections: APISectionListResult {
+        let filed = workspacesBySection()
+        return APISectionListResult(sections: workspaceSections.all.map { section in
+            APISection(id: section.id, name: section.name,
+                       builtIn: section.id == WorkspaceSections.codeReviewID,
+                       workspaces: (filed[section.id] ?? []).map(\.rawValue.uuidString))
+        })
+    }
 
     private static let isoFormatter = ISO8601DateFormatter()
     private static let defaultBadgeColorHex = "#86868E"
@@ -187,6 +247,7 @@ extension AppModel {
                           branch: record.branch,
                           worktreePath: record.worktreePath,
                           badges: live?.badges ?? record.badges,
-                          createdAt: Self.isoFormatter.string(from: record.createdAt))
+                          createdAt: Self.isoFormatter.string(from: record.createdAt),
+                          section: sectionPlacement(of: record.id))
     }
 }

@@ -34,6 +34,23 @@ struct CLIParseTests {
         #expect(archived.archived)
     }
 
+    @Test("section verbs: list, set, create, rename, up/down, delete — names may hold spaces")
+    func verbesSections() throws {
+        #expect(try CLI.parse(["section"]).0 == .sectionList)
+        #expect(try CLI.parse(["section", "list"]).0 == .sectionList)
+        #expect(try CLI.parse(["section", "set", "code-review"]).0 == .sectionSet("code-review"))
+        #expect(try CLI.parse(["section", "set", "project"]).0 == .sectionSet("project"))
+        #expect(try CLI.parse(["section", "create", "Side", "quests"]).0 == .sectionCreate("Side quests"))
+        #expect(try CLI.parse(["section", "rename", "Side quests", "Perso"]).0
+                == .sectionRename(section: "Side quests", name: "Perso"))
+        #expect(try CLI.parse(["section", "up", "Perso"]).0 == .sectionReorder(section: "Perso", offset: -1))
+        #expect(try CLI.parse(["section", "down", "Perso"]).0 == .sectionReorder(section: "Perso", offset: 1))
+        #expect(try CLI.parse(["section", "delete", "Perso"]).0 == .sectionDelete("Perso"))
+        #expect(throws: CLI.ParseError.self) { try CLI.parse(["section", "set"]) }
+        #expect(throws: CLI.ParseError.self) { try CLI.parse(["section", "rename", "Perso"]) }
+        #expect(throws: CLI.ParseError.self) { try CLI.parse(["section", "frobnicate"]) }
+    }
+
     @Test("library verbs (ADR-0020): the tool by its short name, JSON or its one obvious value")
     func verbesBibliotheque() throws {
         #expect(try CLI.parse(["library", "reference"]).0 == .library(.libraryReference, .object([:])))
