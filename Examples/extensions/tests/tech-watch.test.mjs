@@ -31,6 +31,7 @@ const ROUTES = {
   "https://hn.algolia.com/": { body: fixture("hn.json") },
   "https://api.github.com/repos/anthropics/claude-code/releases": { body: fixture("github-releases.json") },
   "https://lobste.rs/hottest.json": { body: fixture("lobsters.json") },
+  "https://api.github.com/search/repositories": { body: fixture("github-trending.json") },
   "https://blog.example.com/feed.xml": { body: fixture("feed-rss.xml") },
 };
 
@@ -38,7 +39,7 @@ function fakeLoom({ storage: initial, routes, claude, grant }) {
   const storage = new Map(Object.entries(initial || {}));
   const calls = [];
   const granted = [];
-  const declared = ["hn.algolia.com", "api.github.com", "www.reddit.com", "lobste.rs"];
+  const declared = ["hn.algolia.com", "api.github.com", "www.reddit.com", "lobste.rs", "dev.to"];
   function answer(request) {
     const p = request.params || {};
     calls.push({ method: request.method, params: p });
@@ -47,7 +48,7 @@ function fakeLoom({ storage: initial, routes, claude, grant }) {
       case "storage.set": storage.set(p.key, p.value); return { ok: true };
       case "secrets.get": return { value: null };
       case "alarms.create": return { name: p.name, scheduledTime: p.when ?? Date.now() + p.delayMs };
-      case "alarms.clear": case "ui.setStatus": return { ok: true };
+      case "alarms.clear": case "ui.setStatus": case "tools.respond": return { ok: true };
       case "network.granted": return { declared, granted: [...granted] };
       case "network.request": {
         const ok = p.hosts.filter(() => grant);
@@ -323,5 +324,78 @@ test("tech watch: a feed whose host was revoked in Settings shows it and can ask
   await row.locator("text=redemander").click();
   await waitForCall(tab, "network.request");
   await tab.locator("#view-settings .list li").filter({ hasText: "Le blog d'Exemple" }).filter({ hasNotText: "accès retiré" }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+
+test("tech watch: agents call its tools — search, digest, follow, save — and get Markdown back (ADR-0028)", { skip }, async (t) => {
+  const browser = await playwright.chromium.launch();
+  t.after(() => browser.close());
+  const { tab, errors } = await open(browser, { storage: { settings: { profile: "Je fais du Swift et des agents." } } });
+  await waitForCall(tab, "alarms.create");
+  const respond = async (callId, name, args) => {
+    await emit(tab, "tool.call", { callId, name, arguments: args });
+    await tab.waitForFunction((id) => window.__fake.calls.some((call) => call.method === "tools.respond" && call.params.callId === id), callId, { timeout: 15000 });
+    return (await calls(tab, "tools.respond")).find((call) => call.params.callId === callId).params;
+  };
+
+  const before = await respond("c0", "digest", {});
+  assert.match(before.result, /Pas encore de digest/);
+
+  const refreshed = await respond("c1", "refresh", {});
+  assert.match(refreshed.result, /nouvel\(s\) article\(s\)/);
+
+  const found = await respond("c2", "search", { query: "agentd" });
+  assert.match(found.result, /\[acme\/agentd — Agents as daemons, with MCP\]\(https:\/\/github\.com\/acme\/agentd\)/);
+  assert.match(found.result, /`trend:901`/);
+  assert.doesNotMatch(found.result, /someone\/fork/, "forks are not rising repositories");
+
+  const summarized = await respond("c3", "summarize", {});
+  assert.match(summarized.result, /^# Veille techno — /);
+  assert.match(summarized.result, /Swift 7 sort, et Claude Code aussi/);
+  const prompt = (await calls(tab, "claude.complete"))[0].params.prompt;
+  assert.match(prompt, /The reader's profile: Je fais du Swift et des agents\./);
+
+  const followed = await respond("c4", "follow", { kind: "devto", value: "#Swift" });
+  assert.match(followed.result, /Suivi/);
+  await tab.waitForFunction(() => window.__fake.storage.get("settings")?.devto?.tags?.includes("swift"));
+  const refused = await respond("c5", "follow", { kind: "feed", value: "https://x.example/rss" });
+  assert.match(refused.error.message, /RSS/);
+
+  const saved = await respond("c6", "save", { id: "trend:901" });
+  assert.match(saved.result, /Gardé/);
+  assert.ok((await stored(tab, "items")).find((item) => item.id === "trend:901").saved);
+  const unknown = await respond("c7", "save", { id: "nope" });
+  assert.match(unknown.error.message, /aucun article/);
+
+  // The reader's side: the kept article under "★ gardés", found by the search box.
+  await tab.click("[data-tab='items']");
+  await tab.check("input[name='savedOnly']");
+  await tab.locator("#view-items .items li").first().filter({ hasText: "acme/agentd" }).waitFor();
+  assert.equal(await tab.locator("#view-items .items li").count(), 1);
+  await tab.uncheck("input[name='savedOnly']");
+  await tab.fill("input[name='query']", "zzz-nothing");
+  await tab.locator("#view-items .empty").filter({ hasText: "Aucun article ne correspond" }).waitFor();
+  assert.deepEqual(errors, []);
+});
+
+test("tech watch: the weekly synthesis reads the week's digests, and shows its trends", { skip }, async (t) => {
+  const browser = await playwright.chromium.launch();
+  t.after(() => browser.close());
+  const now = Date.now();
+  const digest = { id: "d1", createdAt: now - DAY, kind: "daily", headline: "Hier : MCP", items: [],
+                   sections: [{ theme: "MCP", summary: "MCP partout.", itemIds: [] }], mustRead: [] };
+  const item = { id: "hn:9", source: "hn", sourceLabel: "Hacker News", title: "MCP everywhere", url: "https://x.example/9",
+                 summary: "", publishedAt: now - DAY, firstSeenAt: now - DAY, score: 400 };
+  const { tab, errors } = await open(browser, { storage: { digests: [digest], items: [item] } });
+  await waitForCall(tab, "alarms.create");
+  await tab.click("[data-action='weekly']");
+  await waitForCall(tab, "claude.complete");
+  const call = (await calls(tab, "claude.complete"))[0].params;
+  assert.match(call.system, /weekly tech-watch synthesis/);
+  assert.match(call.prompt, /Hier : MCP/);
+  await tab.locator("#view-digest .chip").filter({ hasText: "Synthèse de la semaine" }).first().waitFor();
+  assert.equal(typeof (await stored(tab, "state")).lastWeeklyAt, "number");
+  assert.equal((await stored(tab, "digests"))[0].kind, "weekly");
   assert.deepEqual(errors, []);
 });

@@ -1,24 +1,127 @@
 {
   "id": "dev.loom.tech-watch",
   "name": "Veille techno",
-  "version": "1.0.0",
-  "description": "Hacker News, releases GitHub, flux RSS/Atom, Reddit et Lobsters — et chaque matin, un résumé écrit par Claude.",
+  "version": "2.0.0",
+  "description": "Hacker News, releases GitHub, dépôts montants, dev.to, flux RSS/Atom, Reddit et Lobsters — chaque matin un résumé écrit par Claude pour votre profil, chaque semaine les tendances, et des outils pour vos agents.",
   "author": "Loom",
   "icon": "newspaper",
   "entry": "index.html",
   "loomApi": 1,
   "permissions": {
-    "network": ["hn.algolia.com", "api.github.com", "www.reddit.com", "lobste.rs"],
+    "network": ["hn.algolia.com", "api.github.com", "www.reddit.com", "lobste.rs", "dev.to"],
     "optionalNetwork": true,
     "claude": ["complete"],
     "sessions": ["launch"],
     "background": true,
-    "ui": ["status"]
+    "ui": ["status"],
+    "agents": true
   },
   "contributes": {
     "commands": [
       { "id": "refresh", "title": "Veille techno : relire les sources" },
-      { "id": "digest", "title": "Veille techno : résumer maintenant" }
+      { "id": "digest", "title": "Veille techno : résumer maintenant" },
+      { "id": "weekly", "title": "Veille techno : synthèse de la semaine" }
+    ],
+    "tools": [
+      {
+        "name": "digest",
+        "description": "The tech watch's latest digest as Markdown: the day's themes, why they matter, the must-reads, what to try, every link. kind \"weekly\" gives the latest weekly synthesis; index 1 the one before.",
+        "readOnly": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "kind": { "type": "string", "enum": ["daily", "weekly"], "description": "Daily (default) or weekly." },
+            "index": { "type": "integer", "minimum": 0, "description": "0 the latest, 1 the one before…" }
+          }
+        }
+      },
+      {
+        "name": "search",
+        "description": "Searches the articles the watch read (two weeks, plus the ones the person kept): every word in the title, excerpt, source or tags, best first. Answers Markdown with each article's id.",
+        "readOnly": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "query": { "type": "string", "description": "Words to find, e.g. \"mcp\" or \"swift 6\"." },
+            "days": { "type": "integer", "minimum": 0, "maximum": 30, "description": "Only the last N days (0: all)." },
+            "source": { "type": "string", "description": "A source: hn, github, trending, devto, reddit, lobsters, rss, or a label like anthropics/claude-code." },
+            "savedOnly": { "type": "boolean", "description": "Only the articles the person kept." },
+            "unreadOnly": { "type": "boolean" },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 15." }
+          },
+          "required": ["query"]
+        }
+      },
+      {
+        "name": "top",
+        "description": "The best articles of the last days, ranked by popularity, freshness and the person's interests. Markdown, with ids.",
+        "readOnly": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "days": { "type": "integer", "minimum": 1, "maximum": 14, "description": "Default 1." },
+            "limit": { "type": "integer", "minimum": 1, "maximum": 50, "description": "Default 15." },
+            "unreadOnly": { "type": "boolean" }
+          }
+        }
+      },
+      {
+        "name": "trends",
+        "description": "What keeps coming back in the articles: how many name each of the person's interests, and the recurring title words.",
+        "readOnly": true,
+        "inputSchema": {
+          "type": "object",
+          "properties": { "days": { "type": "integer", "minimum": 1, "maximum": 14, "description": "Default 7." } }
+        }
+      },
+      {
+        "name": "sources",
+        "description": "What the watch follows (sources, interests, muted words, feeds), each source's last status, the next digest's time.",
+        "readOnly": true
+      },
+      {
+        "name": "refresh",
+        "description": "Reads every source now. Answers how many articles are new and which sources fail."
+      },
+      {
+        "name": "summarize",
+        "description": "Writes a digest now with Claude (it counts toward the person's plan; up to 3 minutes) and answers it as Markdown. kind \"weekly\" writes the weekly synthesis.",
+        "inputSchema": {
+          "type": "object",
+          "properties": { "kind": { "type": "string", "enum": ["daily", "weekly"] } }
+        }
+      },
+      {
+        "name": "follow",
+        "description": "Follows (or with remove: true, stops following) a source or an interest: a GitHub repo's releases (owner/repo), a subreddit, a Lobsters tag, a dev.to tag, a language for rising repositories, an interest keyword, a muted word. RSS feeds are added in the extension's tab: Loom asks the person for each site.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "kind": { "type": "string", "enum": ["repo", "subreddit", "lobsters", "devto", "language", "keyword", "mute"] },
+            "value": { "type": "string" },
+            "remove": { "type": "boolean" }
+          },
+          "required": ["kind", "value"]
+        }
+      },
+      {
+        "name": "save",
+        "description": "Keeps an article (an id from search or top): kept articles are never pruned. saved: false removes it from the kept ones.",
+        "inputSchema": {
+          "type": "object",
+          "properties": { "id": { "type": "string" }, "saved": { "type": "boolean" } },
+          "required": ["id"]
+        }
+      },
+      {
+        "name": "mark_read",
+        "description": "Marks articles as read (ids from digest, search or top): the 📰 counter in Loom's top bar goes down.",
+        "inputSchema": {
+          "type": "object",
+          "properties": { "ids": { "type": "array", "items": { "type": "string" } } },
+          "required": ["ids"]
+        }
+      }
     ]
   }
 }

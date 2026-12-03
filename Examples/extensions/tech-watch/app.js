@@ -8,6 +8,8 @@
 // asks Claude for a digest (loom.claude.complete — text only, the user's
 // Claude Code account), stores it, and shows "📰 N" in Loom's top bar. Feeds
 // the user adds are new hosts: Loom asks them first (loom.network.request).
+// Once a week Claude writes a synthesis of the week. Agents reach the watch
+// through its tools (ADR-0028): `loom extension call tech-watch search mcp`.
 
 (() => {
   "use strict";
@@ -21,22 +23,27 @@
   const ALARM_CATCH_UP = "digest-catchup";
   /** Of loom.storage's megabyte, what items and digests may hold. */
   const BUDGET = 700_000;
-  const MAX_DIGESTS = 7;
+  const MAX_DIGESTS = 10;
   const CONCURRENCY = 4;
 
   const { sanitizeSettings } = TechWatch.settings;
-  const { nextSlotAfter, isDigestDue, digestWindow } = TechWatch.schedule;
+  const { nextSlotAfter, isDigestDue, isWeeklyDue, digestWindow } = TechWatch.schedule;
   const { mergeItems, prune, selectForDigest, fitBudget } = TechWatch.curate;
 
   /** @type {TechWatchTypes.Settings} */ let settings = sanitizeSettings(null);
   /** @type {TechWatchTypes.StoredItem[]} */ let items = [];
-  /** @type {TechWatchTypes.State} */ let state = { startedAt: null, lastDigestAt: null, lastFetchAt: null, sources: {} };
+  /** @type {TechWatchTypes.State} */
+  let state = { startedAt: null, lastDigestAt: null, lastWeeklyAt: null, lastFetchAt: null, sources: {} };
   /** @type {TechWatchTypes.Digest[]} */ let digests = [];
   /** @type {string[]} */ let grantedHosts = [];
   /** @type {string[]} */ let declaredHosts = [];
   let githubTokenSet = false;
   /** @type {Promise<number> | null} */ let refreshing = null;
   /** @type {Promise<void> | null} */ let digesting = null;
+  /** @type {Promise<void> | null} */ let weeklying = null;
+  /** Resolves once storage is read: a tool called at launch waits for it. */
+  /** @type {(value?: unknown) => void} */ let markReady = () => {};
+  const ready = new Promise((resolve) => { markReady = resolve; });
   /** @type {string | null} */ let banner = null;
   let tab = "digest";
 
@@ -62,6 +69,7 @@
     return {
       startedAt: time(source.startedAt),
       lastDigestAt: time(source.lastDigestAt),
+      lastWeeklyAt: time(source.lastWeeklyAt),
       lastFetchAt: time(source.lastFetchAt),
       sources: source.sources && typeof source.sources === "object" ? source.sources : {},
     };
@@ -89,15 +97,16 @@
   async function arm() {
     const now = Date.now();
     await loom.alarms.create(ALARM_DIGEST, { when: nextSlotAfter(now, settings.digestHour, settings.digestMinute) });
-    if (isDigestDue(now, settings, state.lastDigestAt ?? state.startedAt)) {
+    if (isDigestDue(now, settings, state.lastDigestAt ?? state.startedAt)
+        || isWeeklyDue(now, settings, state.lastWeeklyAt, state.startedAt)) {
       // Loom was closed, or the Mac asleep, at digest time: a minute for the network to come up.
       await loom.alarms.create(ALARM_CATCH_UP, { delayMs: 60_000 });
     }
   }
 
-  /** The latest digest's items the reader has not opened yet. */
+  /** The latest daily digest's items the reader has not opened yet. */
   function unreadIds() {
-    const latest = digests[0];
+    const latest = digests.find((digest) => digest.kind !== "weekly");
     if (!latest) return [];
     return latest.items.map((item) => item.id)
       .filter((id) => items.some((stored) => stored.id === id && stored.read !== true));
@@ -139,6 +148,8 @@
       case "github": return TechWatch.sources.normalizeGitHubReleases(response.json(), request.repo || request.label);
       case "reddit": return TechWatch.sources.normalizeReddit(response.json(), request.subreddit || request.label);
       case "lobsters": return TechWatch.sources.normalizeLobsters(response.json());
+      case "devto": return TechWatch.sources.normalizeDevto(response.json(), request.label.replace(/^dev\.to #/, ""));
+      case "trending": return TechWatch.sources.normalizeTrending(response.json(), request.label);
       case "rss": return TechWatch.feeds.parseFeed(response.text(), request.url, new DOMParser(), now).items;
     }
     return [];
@@ -213,13 +224,13 @@
       const now = Date.now();
       const selected = selectForDigest(items, settings, digestWindow(now, state.lastDigestAt), now);
       /** @type {TechWatchTypes.Digest} */ const digest = {
-        id: "d" + now, createdAt: now, items: selected.map(digestItem), headline: "", sections: [], mustRead: [],
+        id: "d" + now, createdAt: now, kind: "daily", items: selected.map(digestItem), headline: "", sections: [], mustRead: [],
       };
       if (!selected.length) {
         digest.headline = settings.language === "fr" ? "Rien de neuf depuis le dernier digest." : "Nothing new since the last digest.";
       } else {
         const { system, prompt, itemIds } = TechWatch.digest.buildDigestPrompt(selected, {
-          language: settings.language, keywords: settings.keywords, now,
+          language: settings.language, keywords: settings.keywords, now, profile: settings.profile,
         });
         try {
           const completion = await loom.claude.complete({ system, prompt, model: settings.model, timeoutMs: 180_000 });
@@ -246,7 +257,98 @@
     return digesting;
   }
 
+  /**
+   * The week in one synthesis: the daily digests of the last seven days and
+   * the week's best articles, given to Claude. "scheduled" runs only when the
+   * weekly slot passed with none since.
+   * @param {"scheduled" | "manual"} trigger
+   */
+  function runWeekly(trigger) {
+    if (weeklying) return weeklying;
+    weeklying = (async () => {
+      // One Claude run at a time per extension: the daily digest goes first.
+      if (digesting) await digesting.catch(() => {});
+      const now = Date.now();
+      if (trigger === "scheduled" && !isWeeklyDue(now, settings, state.lastWeeklyAt, state.startedAt)) return;
+      const weekAgo = now - 7 * 24 * 3600_000;
+      const week = digests.filter((digest) => digest.kind !== "weekly" && digest.createdAt >= weekAgo);
+      const best = TechWatch.curate.rank(items.filter((item) => item.firstSeenAt >= weekAgo
+        && !TechWatch.curate.isMuted(item, settings.muted)), settings, now).slice(0, 50);
+      /** @type {TechWatchTypes.Digest} */ const digest = {
+        id: "w" + now, createdAt: now, kind: "weekly", items: best.map(digestItem), headline: "", sections: [], mustRead: [],
+      };
+      if (!best.length) {
+        digest.headline = settings.language === "fr" ? "Une semaine sans article." : "A week without articles.";
+      } else {
+        const { system, prompt, itemIds } = TechWatch.digest.buildWeeklyPrompt(week, best, {
+          language: settings.language, keywords: settings.keywords, now, profile: settings.profile,
+        });
+        try {
+          const completion = await loom.claude.complete({ system, prompt, model: settings.model, timeoutMs: 180_000 });
+          Object.assign(digest, TechWatch.digest.parseDigestResponse(completion.text, itemIds));
+          if (completion.model) digest.model = completion.model;
+          if (typeof completion.costUsd === "number") digest.costUsd = completion.costUsd;
+        } catch (error) {
+          digest.error = describeClaudeError(error);
+        }
+      }
+      digests = [digest, ...digests].slice(0, MAX_DIGESTS);
+      state.lastWeeklyAt = now;
+      await persist();
+      tab = "digest";
+    })().catch((error) => {
+      banner = "La synthèse de la semaine a échoué : " + message(error);
+    }).finally(() => {
+      weeklying = null;
+      render();
+    });
+    render();
+    return weeklying;
+  }
+
+  /** What an alarm starts: the daily digest when due, then the week's when due. */
+  async function runScheduled() {
+    await runDigest("scheduled");
+    if (isWeeklyDue(Date.now(), settings, state.lastWeeklyAt, state.startedAt)) await runWeekly("scheduled");
+  }
+
   // MARK: - What the reader does
+
+  /** @param {string} id @param {boolean} [value] */
+  async function setSaved(id, value) {
+    const item = items.find((candidate) => candidate.id === id);
+    if (!item) return false;
+    const next = value ?? item.saved !== true;
+    if (next) item.saved = true;
+    else delete item.saved;
+    await loom.storage.set(KEY_ITEMS, items);
+    render();
+    return true;
+  }
+
+  /**
+   * The digest as Markdown, on the clipboard: the async API when the page may
+   * use it, else a hidden textarea and the copy command.
+   * @param {TechWatchTypes.Digest} digest
+   */
+  async function copyMarkdown(digest) {
+    const text = TechWatch.digest.digestToMarkdown(digest, settings.language);
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      const area = document.createElement("textarea");
+      area.value = text;
+      area.setAttribute("readonly", "");
+      area.style.position = "fixed";
+      area.style.opacity = "0";
+      document.body.append(area);
+      area.select();
+      const done = document.execCommand("copy");
+      area.remove();
+      return done;
+    }
+  }
 
   /** @param {string[]} ids */
   async function markRead(ids) {
@@ -301,6 +403,8 @@
       repos: { read: (s) => s.github.repos, check: parseRepo, error: "Un dépôt s'écrit owner/repo." },
       subreddits: { read: (s) => s.reddit.subreddits, check: parseSubreddit, error: "Un nom de subreddit : lettres, chiffres, _." },
       lobstersTags: { read: (s) => s.lobsters.tags, check: parseLobstersTag, error: "Un tag Lobsters : lettres minuscules, chiffres, - ou _." },
+      devtoTags: { read: (s) => s.devto.tags, check: TechWatch.sources.parseDevtoTag, error: "Un tag dev.to : lettres minuscules et chiffres." },
+      languages: { read: (s) => s.trending.languages, check: TechWatch.sources.parseLanguage, error: "Un langage : swift, typescript, rust…" },
     };
     const entry = lists[list];
     if (op === "remove") {
@@ -402,11 +506,15 @@
   function context() {
     return {
       now: Date.now(), settings, items, digests, state, grantedHosts, declaredHosts,
-      busy: { refresh: refreshing !== null, digest: digesting !== null },
+      busy: { refresh: refreshing !== null, digest: digesting !== null, weekly: weeklying !== null },
       githubTokenSet, unreadIds: unreadIds(), sourceLabels, showSummaries: tab === "items",
       actions: {
         markRead: (id) => void markRead([id]),
         markAllRead: (ids) => void markRead(ids),
+        toggleSaved: (id) => void setSaved(id),
+        copyMarkdown,
+        runWeekly: () => void runWeekly("manual"),
+        rerender: () => render(),
         sendToSession: (item) => void sendToSession(item),
         updateSettings: (edit) => void updateSettings(edit),
         editList, addFeed, removeFeed: (url) => void removeFeed(url), regrant, setGithubToken,
@@ -422,7 +530,8 @@
   function render(options = {}) {
     if (!document.body) return;
     const now = Date.now();
-    const busy = digesting ? "Claude prépare le digest…" : refreshing ? "Lecture des sources…" : "";
+    const busy = digesting ? "Claude prépare le digest…" : weeklying ? "Claude prépare la synthèse de la semaine…"
+      : refreshing ? "Lecture des sources…" : "";
     const next = nextSlotAfter(now, settings.digestHour, settings.digestMinute);
     const parts = [];
     if (busy) parts.push(busy);
@@ -440,7 +549,7 @@
     for (const name of ["digest", "items", "settings"]) $("view-" + name).hidden = name !== tab;
     const ctx = context();
     if (tab === "digest") TechWatch.view.renderDigest($("view-digest"), ctx);
-    if (tab === "items") TechWatch.view.renderItems($("view-items"), ctx);
+    if (tab === "items") TechWatch.view.renderItems($("view-items"), ctx, { force: options.force === true });
     if (tab === "settings") {
       const view = $("view-settings");
       const focused = document.activeElement?.tagName;
@@ -452,12 +561,111 @@
   // MARK: - Wiring
 
   loom.on("alarm", ({ name }) => {
-    if (name === ALARM_DIGEST || name === ALARM_CATCH_UP) void runDigest("scheduled");
+    if (name === ALARM_DIGEST || name === ALARM_CATCH_UP) void runScheduled();
   });
   loom.on("command", ({ id }) => {
     if (id === "refresh") void refresh();
     if (id === "digest") void runDigest("manual");
+    if (id === "weekly") void runWeekly("manual");
   });
+
+  // MARK: - Tools for the agents (ADR-0028)
+
+  /** @param {unknown} value @param {number} min @param {number} max @param {number} fallback */
+  function count(value, min, max, fallback) {
+    const number = Math.round(Number(value));
+    return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
+  }
+
+  /** @param {(args: Record<string, any>) => Promise<unknown> | unknown} handler */
+  const whenReady = (handler) => async (/** @type {Record<string, any>} */ args) => {
+    await ready;
+    return handler(args);
+  };
+
+  const FOLLOW_LISTS = /** @type {Record<string, TechWatchTypes.ListName>} */ ({
+    keyword: "keywords", mute: "muted", repo: "repos", subreddit: "subreddits", lobsters: "lobstersTags",
+    devto: "devtoTags", language: "languages",
+  });
+
+  loom.tools.handle("digest", whenReady((args) => {
+    const kind = args.kind === "weekly" ? "weekly" : args.kind === "daily" ? "daily" : null;
+    const found = digests.filter((digest) => !kind || (digest.kind ?? "daily") === kind);
+    const digest = found[count(args.index, 0, MAX_DIGESTS, 0)];
+    if (!digest) return kind === "weekly" ? "Pas encore de synthèse de la semaine." : "Pas encore de digest : appelez summarize.";
+    return TechWatch.digest.digestToMarkdown(digest, settings.language);
+  }));
+  loom.tools.handle("search", whenReady((args) => {
+    const query = typeof args.query === "string" ? args.query.slice(0, 200) : "";
+    const found = TechWatch.curate.search(items, settings, Date.now(), {
+      query, days: count(args.days, 0, 30, 0), source: typeof args.source === "string" ? args.source : "",
+      savedOnly: args.savedOnly === true, unreadOnly: args.unreadOnly === true, limit: count(args.limit, 1, 50, 15),
+    });
+    return TechWatch.digest.itemsToMarkdown("« " + query + " » — " + found.length + " article(s)", found, settings.language);
+  }));
+  loom.tools.handle("top", whenReady((args) => {
+    const days = count(args.days, 1, 14, 1);
+    const found = TechWatch.curate.search(items, settings, Date.now(), {
+      days, unreadOnly: args.unreadOnly === true, limit: count(args.limit, 1, 50, 15),
+    });
+    return TechWatch.digest.itemsToMarkdown("Le meilleur des " + days + " dernier(s) jour(s)", found, settings.language);
+  }));
+  loom.tools.handle("trends", whenReady((args) => {
+    const report = TechWatch.curate.trends(items, settings.keywords, Date.now(), count(args.days, 1, 14, 7));
+    const line = (/** @type {TechWatchTypes.TrendEntry[]} */ list) =>
+      list.length ? list.map((entry) => entry.term + " ×" + entry.count).join(", ") : "—";
+    return ["# Tendances des " + report.days + " derniers jours", "", report.total + " articles lus.", "",
+            "- Vos centres d'intérêt : " + line(report.keywords), "- Ce qui revient : " + line(report.terms), ""].join("\n");
+  }));
+  loom.tools.handle("sources", whenReady(() => ({
+    lastFetchAt: state.lastFetchAt ? new Date(state.lastFetchAt).toISOString() : null,
+    nextDigestAt: new Date(nextSlotAfter(Date.now(), settings.digestHour, settings.digestMinute)).toISOString(),
+    weeklyDay: settings.weeklyDay,
+    keywords: settings.keywords, muted: settings.muted,
+    hackerNews: settings.hn, githubReleases: settings.github.repos, reddit: settings.reddit.subreddits,
+    lobsters: settings.lobsters, devto: settings.devto.tags, trending: settings.trending,
+    feeds: settings.feeds.map((feed) => ({ title: feed.title, url: feed.url })),
+    status: Object.fromEntries(Object.entries(state.sources).map(([key, status]) => [sourceLabels[key] || key, status])),
+    items: items.length, saved: items.filter((item) => item.saved).length,
+  })));
+  loom.tools.handle("refresh", whenReady(async () => {
+    const added = await refresh();
+    const failing = Object.entries(state.sources).filter(([, status]) => status.error)
+      .map(([key, status]) => (sourceLabels[key] || key) + " : " + status.error);
+    return added + " nouvel(s) article(s)." + (failing.length ? "\nEn erreur : " + failing.join(" ; ") : "");
+  }));
+  loom.tools.handle("summarize", whenReady(async (args) => {
+    if (args.kind === "weekly") {
+      await runWeekly("manual");
+      const weekly = digests.find((digest) => digest.kind === "weekly");
+      return weekly ? TechWatch.digest.digestToMarkdown(weekly, settings.language) : banner || "Pas de synthèse.";
+    }
+    await runDigest("manual");
+    return digests[0] ? TechWatch.digest.digestToMarkdown(digests[0], settings.language) : banner || "Pas de digest.";
+  }));
+  loom.tools.handle("follow", whenReady((args) => {
+    const list = FOLLOW_LISTS[String(args.kind)];
+    if (!list) throw new Error("kind est l'un de : " + Object.keys(FOLLOW_LISTS).join(", ") + " (un flux RSS s'ajoute dans l'onglet de la veille : Loom demande l'accès au site)");
+    const value = String(args.value ?? "").trim();
+    if (args.remove === true) {
+      editList(list, "remove", list === "keywords" || list === "muted" ? value.toLowerCase() : value);
+      return "Retiré : " + value;
+    }
+    const problem = editList(list, "add", value);
+    if (problem) throw new Error(problem);
+    return "Suivi : " + value + " (lu au prochain rafraîchissement).";
+  }));
+  loom.tools.handle("save", whenReady(async (args) => {
+    const id = String(args.id ?? "");
+    const value = args.saved === false ? false : true;
+    if (!(await setSaved(id, value))) throw new Error("aucun article " + id + " (les ids viennent de search ou top)");
+    return value ? "Gardé : " + id : "Retiré des favoris : " + id;
+  }));
+  loom.tools.handle("mark_read", whenReady(async (args) => {
+    const ids = Array.isArray(args.ids) ? args.ids.filter((id) => typeof id === "string").slice(0, 200) : [];
+    await markRead(ids);
+    return ids.length + " article(s) marqué(s) comme lu(s).";
+  }));
   loom.on("network.changed", ({ granted }) => {
     grantedHosts = [...granted];
     render({ force: true });
@@ -488,12 +696,14 @@
     declaredHosts = hosts.declared;
     grantedHosts = hosts.granted;
     githubTokenSet = (await loom.secrets.get(SECRET_GITHUB).catch(() => null)) !== null;
+    markReady();
     render({ force: true });
     await arm().catch((error) => console.warn("[tech-watch] alarms", error));
     await syncStatus();
   }
 
   boot().catch((error) => {
+    markReady();
     banner = "La veille n'a pas démarré : " + message(error);
     render();
   });

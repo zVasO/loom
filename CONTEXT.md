@@ -167,6 +167,10 @@ La couleur signature d'un projet, portée par ses cartes de session ; le repère
 Une page web tierce (HTML/JS/CSS) que Loom affiche dans l'onglet Extensions, isolée dans sa propre vue web, et qui ne parle à Loom que par le pont. Installée (copiée) ou liée (servie depuis son dossier, pour le développement).
 _Avoid_ : plugin, add-on, intégration
 
+**Outil d'extension** :
+Une action qu'une extension déclare dans son manifeste (`contributes.tools`) et que les agents appellent par la CLI (`loom extension call`) ou le MCP de Loom (`loom_extension_call`) ; Loom la passe à la page, qui répond (ADR-0028). Demande la permission `agents`.
+_Avoid_ : commande (celle de ⌘K, pour l'utilisateur), outil MCP (le générique de Loom qui les porte)
+
 **Manifeste** :
 Le fichier `loom-extension.json` d'une extension : son identité, sa page d'entrée, la version du pont visée, ses permissions, ses commandes.
 

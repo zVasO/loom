@@ -11,6 +11,8 @@
   const TechWatch = (root.TechWatch = root.TechWatch || /** @type {any} */ ({}));
 
   const DAY = 24 * 3600 * 1000;
+  /** Items the reader kept: never pruned, up to this many. */
+  const MAX_SAVED = 100;
   const TRACKING = /^(utm_[a-z]+|ref|ref_src|fbclid|gclid|mc_cid|mc_eid)$/i;
 
   /** A URL as two sources would agree on it: no tracking, no fragment, no www. @param {string} value */
@@ -83,7 +85,9 @@
       case "hn": return (item.score ?? 0) / 100;
       case "reddit": return (item.score ?? 0) / 500;
       case "lobsters": return (item.score ?? 0) / 20;
-      case "github": return 2;
+      case "devto": return (item.score ?? 0) / 50;
+      case "trending": return (item.score ?? 0) / 150;
+      case "github": return item.tags?.includes("breaking") ? 3 : 2;
       default: return 1.2;
     }
   }
@@ -123,13 +127,15 @@
    */
   function prune(items, now, limits = {}) {
     const { maxPerSource = 60, maxItems = 400, maxAgeDays = 14 } = limits;
-    const newest = items.filter((item) => now - item.firstSeenAt <= maxAgeDays * DAY)
+    // What the reader kept stays, whatever its age — up to MAX_SAVED.
+    const saved = items.filter((item) => item.saved === true)
+      .sort((a, b) => b.firstSeenAt - a.firstSeenAt).slice(0, MAX_SAVED);
+    const newest = items.filter((item) => item.saved !== true && now - item.firstSeenAt <= maxAgeDays * DAY)
       .sort((a, b) => b.firstSeenAt - a.firstSeenAt || b.publishedAt - a.publishedAt);
     /** @type {Map<string, number>} */ const perSource = new Map();
-    /** @type {TechWatchTypes.StoredItem[]} */ const kept = [];
+    /** @type {TechWatchTypes.StoredItem[]} */ const kept = [...saved];
     for (const item of newest) {
-      const key = item.source === "rss" || item.source === "github" || item.source === "reddit"
-        ? item.source + ":" + item.sourceLabel : item.source;
+      const key = item.source === "lobsters" || item.source === "hn" ? item.source : item.source + ":" + item.sourceLabel;
       const count = perSource.get(key) ?? 0;
       if (count >= maxPerSource) continue;
       perSource.set(key, count + 1);
@@ -150,7 +156,9 @@
    * @param {TechWatchTypes.StoredItem[]} items @param {TechWatchTypes.Digest[]} digests @param {number} budget
    */
   function fitBudget(items, digests, budget) {
-    let keptItems = [...items].sort((a, b) => b.firstSeenAt - a.firstSeenAt);
+    // Kept items first: a cut takes the oldest of the others before them.
+    let keptItems = [...items].sort((a, b) => Number(b.saved === true) - Number(a.saved === true)
+      || b.firstSeenAt - a.firstSeenAt);
     let keptDigests = [...digests];
     while (byteSize(keptItems) + byteSize(keptDigests) > budget) {
       if (keptDigests.length > 1) {
@@ -164,7 +172,70 @@
     return { items: keptItems, digests: keptDigests };
   }
 
+  /** Lowercase, without accents: "Évolution" finds "evolution". @param {string} text */
+  function fold(text) {
+    return text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  }
+
+  /**
+   * The items a reader (or an agent) looks for: every word of `query` in the
+   * title, the excerpt, the source or the tags — best first.
+   * @param {TechWatchTypes.StoredItem[]} items @param {TechWatchTypes.Settings} settings @param {number} now
+   * @param {TechWatchTypes.SearchOptions} [options]
+   */
+  function search(items, settings, now, options = {}) {
+    const words = fold(options.query || "").split(/\s+/).filter(Boolean);
+    const since = options.days && options.days > 0 ? now - options.days * DAY : -Infinity;
+    const source = options.source ? fold(options.source) : "";
+    const found = items.filter((item) => {
+      if (options.savedOnly && item.saved !== true) return false;
+      if (options.unreadOnly && item.read === true) return false;
+      if (!options.includeMuted && isMuted(item, settings.muted)) return false;
+      if ((item.publishedAt || item.firstSeenAt) < since && item.firstSeenAt < since) return false;
+      if (source && !fold(item.source + " " + item.sourceLabel).includes(source)) return false;
+      if (!words.length) return true;
+      const haystack = fold([item.title, item.summary, item.sourceLabel, ...(item.tags || [])].join(" "));
+      return words.every((word) => haystack.includes(word));
+    });
+    return rank(found, settings, now).slice(0, Math.max(1, Math.min(options.limit ?? 150, 400)));
+  }
+
+  const STOPWORDS = new Set((
+    "the a an and or of to in on for with without from by at as is are was be been it its this that these those "
+    + "how why what when who your you we our my i vs via into about over new now just more than not no can will "
+    + "show ask hn tell using use used make made get got one two all out up de la le les des du un une et ou en "
+    + "pour par sur dans avec sans est sont au aux ce cet cette ces son sa ses qui que quoi comment pourquoi plus "
+    + "release released version v2 v3 2025 2026 2027"
+  ).split(" "));
+
+  /**
+   * What comes back in the items of the last `days`: the reader's keywords
+   * (how many items name each), and the title words that recur.
+   * @param {TechWatchTypes.StoredItem[]} items @param {string[]} keywords @param {number} now @param {number} [days]
+   * @returns {TechWatchTypes.Trends}
+   */
+  function trends(items, keywords, now, days = 7) {
+    const recent = items.filter((item) => item.firstSeenAt >= now - days * DAY);
+    const keywordCounts = keywords.map((term) => ({ term, count: recent.filter((item) => matchKeywords(item, [term]).length).length }))
+      .filter((entry) => entry.count > 0).sort((a, b) => b.count - a.count);
+    /** @type {Map<string, Set<string>>} */ const seen = new Map();
+    const known = new Set(keywords.map(fold));
+    for (const item of recent) {
+      const words = new Set(fold(item.title).split(/[^a-z0-9+#.]+/)
+        .map((word) => word.replace(/^[.]+|[.]+$/g, ""))
+        .filter((word) => word.length >= 3 && !STOPWORDS.has(word) && !known.has(word) && !/^\d+$/.test(word)));
+      for (const word of words) {
+        if (!seen.has(word)) seen.set(word, new Set());
+        /** @type {Set<string>} */ (seen.get(word)).add(item.id);
+      }
+    }
+    const terms = [...seen.entries()].map(([term, ids]) => ({ term, count: ids.size }))
+      .filter((entry) => entry.count >= 3).sort((a, b) => b.count - a.count || a.term.localeCompare(b.term)).slice(0, 10);
+    return { days, total: recent.length, keywords: keywordCounts, terms };
+  }
+
   TechWatch.curate = Object.freeze({
     canonicalUrl, mergeItems, matchKeywords, isMuted, rank, selectForDigest, prune, byteSize, fitBudget,
+    search, trends, MAX_SAVED,
   });
 })();

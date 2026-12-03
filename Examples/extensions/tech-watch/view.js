@@ -100,6 +100,8 @@
         marks.mustRead && h("span", { class: "chip must" }, "à lire"),
         isNew && h("span", { class: "chip must" }, "nouveau"),
         ...keywords.map((keyword) => h("span", { class: "chip kw" }, keyword)),
+        full.tags?.includes("breaking") && h("span", { class: "chip breaking", title: "Ses notes annoncent un changement incompatible" }, "breaking"),
+        full.tags?.includes("majeure") && h("span", { class: "chip must" }, "version majeure"),
         full.score !== undefined && h("span", {}, full.score + " pts"),
         stored && h("span", {}, ago(stored.publishedAt || stored.firstSeenAt, context.now)),
         full.discussionUrl && h("a", { href: full.discussionUrl }, "discussion"),
@@ -107,6 +109,11 @@
           ? h("a", { href: other.discussionUrl }, "aussi sur " + other.sourceLabel)
           : h("span", {}, "aussi sur " + other.sourceLabel)),
         !read && stored && h("button", { type: "button", class: "link", on: { click: () => context.actions.markRead(item.id) } }, "lu"),
+        stored && h("button", {
+          type: "button", class: "link" + (stored.saved ? " saved" : ""), dataset: { action: "save" },
+          title: stored.saved ? "Retirer des favoris" : "Garder cet article : il ne sera jamais effacé",
+          on: { click: () => context.actions.toggleSaved(item.id) },
+        }, stored.saved ? "★ gardé" : "☆ garder"),
         h("button", {
           type: "button", class: "link", title: "Ouvre la feuille de lancement de Loom, avec l'article en contexte",
           dataset: { action: "session" }, on: { click: () => context.actions.sendToSession(full) },
@@ -124,12 +131,23 @@
     const rows = (/** @type {string[]} */ ids) =>
       h("ul", { class: "items" }, ids.map((id) => byId.get(id)).filter(Boolean)
         .map((item) => itemRow(/** @type {TechWatchTypes.DigestItem} */ (item), context, { mustRead: must.has(/** @type {any} */ (item).id) })));
-    const meta = [when(digest.createdAt), digest.items.length + " articles"];
+    const meta = [(digest.kind === "weekly" ? "Semaine — " : "") + when(digest.createdAt), digest.items.length + " articles"];
     if (digest.model) meta.push(digest.model);
     if (typeof digest.costUsd === "number") meta.push(digest.costUsd.toFixed(3) + " $");
     const others = digest.items.filter((item) => !covered.has(item.id)).map((item) => item.id);
+    const copied = h("span", { class: "muted" });
+    const actions = (digest.actions || []).filter((action) => byId.has(action.itemId));
     return [
-      h("p", { class: "muted" }, meta.join(" · ")),
+      h("div", { class: "row" },
+        digest.kind === "weekly" && h("span", { class: "chip must" }, "Synthèse de la semaine"),
+        h("span", { class: "muted grow" }, meta.join(" · ")),
+        h("button", {
+          type: "button", class: "link", dataset: { action: "copy" }, title: "Le digest en Markdown, liens compris",
+          on: { click: () => {
+            void context.actions.copyMarkdown(digest).then((done) => { copied.textContent = done ? "copié" : "copie impossible"; });
+          } },
+        }, "Copier en Markdown"),
+        copied),
       digest.error && h("p", { class: "warn" }, "Pas de résumé cette fois : " + digest.error),
       digest.headline && h("p", { class: "headline" }, digest.headline),
       digest.fallbackText && h("div", { class: "card" }, h("p", { class: "fallback" }, digest.fallbackText)),
@@ -137,6 +155,15 @@
         h("h3", {}, section.theme),
         section.summary && h("p", { class: "summary" }, section.summary),
         rows(section.itemIds))),
+      actions.length > 0 && h("div", { class: "card try" },
+        h("h3", {}, "À essayer"),
+        h("ul", { class: "list" }, actions.map((action) => {
+          const item = /** @type {TechWatchTypes.DigestItem} */ (byId.get(action.itemId));
+          return h("li", {}, h("span", { class: "grow wrap" }, action.suggestion, " — ", h("a", { href: item.url }, item.title)));
+        }))),
+      digest.watchNext && digest.watchNext.length > 0 && h("div", { class: "card" },
+        h("h3", {}, "À surveiller"),
+        h("ul", { class: "list" }, digest.watchNext.map((line) => h("li", {}, h("span", { class: "grow wrap" }, line))))),
       others.length > 0 && h("div", { class: "card" },
         h("h3", {}, digest.sections.length ? "Aussi" : "Les articles"),
         rows(others)),
@@ -156,33 +183,95 @@
     const unread = context.unreadIds;
     fill(container,
       ...digestBody(latest, context),
-      unread.length > 0 && h("div", { class: "row" },
-        h("button", { type: "button", class: "ghost", on: { click: () => context.actions.markAllRead(unread) } },
-          "Tout marquer comme lu")),
+      h("div", { class: "row" },
+        unread.length > 0 && h("button", { type: "button", class: "ghost", on: { click: () => context.actions.markAllRead(unread) } },
+          "Tout marquer comme lu"),
+        h("button", {
+          type: "button", class: "ghost", dataset: { action: "weekly" }, disabled: context.busy.weekly || context.busy.digest,
+          title: "Claude relit les digests des sept derniers jours et en tire les tendances",
+          on: { click: () => context.actions.runWeekly() },
+        }, context.busy.weekly ? "Synthèse en cours…" : "Synthèse de la semaine")),
       older.length > 0 && h("h2", { class: "muted" }, "Digests précédents"),
       ...older.map((digest) => h("details", { class: "card" },
-        h("summary", {}, when(digest.createdAt) + (digest.headline ? " — " + digest.headline : "")),
+        h("summary", {}, (digest.kind === "weekly" ? "Semaine — " : "") + when(digest.createdAt)
+          + (digest.headline ? " — " + digest.headline : "")),
         ...digestBody(digest, context))));
   }
 
   // MARK: - Items
 
-  /** @param {HTMLElement} container @param {TechWatchTypes.ViewContext} context */
-  function renderItems(container, context) {
+  /** The Flux view's filters: kept across redraws, like the reader left them. */
+  const filters = { query: "", source: "", days: 0, unreadOnly: false, savedOnly: false };
+
+  /** The filters' bar, built once: a redraw under the reader's typing must not take the caret. @param {TechWatchTypes.ViewContext} context */
+  function filterBar(context) {
+    const query = /** @type {HTMLInputElement} */ (h("input", {
+      type: "search", name: "query", class: "wide", placeholder: "Chercher : mcp, swift 6, worktree…", value: filters.query,
+    }));
+    let timer = 0;
+    query.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = /** @type {any} */ (setTimeout(() => { filters.query = query.value; context.actions.rerender(); }, 150));
+    });
+    const source = /** @type {HTMLSelectElement} */ (h("select", { name: "source" }));
+    const days = /** @type {HTMLSelectElement} */ (h("select", { name: "days" },
+      [["0", "Tout"], ["1", "24 h"], ["3", "3 jours"], ["7", "7 jours"]].map(([value, label]) =>
+        h("option", { value, selected: String(filters.days) === value }, label))));
+    const toggle = (/** @type {"unreadOnly" | "savedOnly"} */ key, /** @type {string} */ label) => h("label", {},
+      h("input", { type: "checkbox", name: key, checked: filters[key], on: { change: (event) => {
+        filters[key] = /** @type {HTMLInputElement} */ (event.target).checked;
+        context.actions.rerender();
+      } } }), label);
+    source.addEventListener("change", () => { filters.source = source.value; context.actions.rerender(); });
+    days.addEventListener("change", () => { filters.days = Number(days.value); context.actions.rerender(); });
+    return h("div", { class: "toolbar" },
+      h("div", { class: "row" }, query, source, days, toggle("unreadOnly", "non lus"), toggle("savedOnly", "★ gardés")),
+      h("p", { class: "trends muted" }),
+      h("div", { class: "sources" }),
+      h("div", { class: "results" }));
+  }
+
+  /**
+   * The Flux view: filters, what comes back this week, the sources' health,
+   * then the items. The bar stays; only what it shows is redrawn.
+   * @param {HTMLElement} container @param {TechWatchTypes.ViewContext} context @param {{ force?: boolean }} [options]
+   */
+  function renderItems(container, context, options = {}) {
+    if (options.force || !container.querySelector(".toolbar")) fill(container, filterBar(context));
+    const bar = /** @type {HTMLElement} */ (container.querySelector(".toolbar"));
+    const select = /** @type {HTMLSelectElement} */ (bar.querySelector("select[name='source']"));
+    const labels = [...new Set(context.items.map((item) => item.sourceLabel))].sort((a, b) => a.localeCompare(b));
+    if (filters.source && !labels.includes(filters.source)) labels.unshift(filters.source);
+    select.replaceChildren(h("option", { value: "" }, "Toutes les sources"),
+      ...labels.map((label) => h("option", { value: label, selected: label === filters.source }, label)));
+
+    const trends = TechWatch.curate.trends(context.items, context.settings.keywords, context.now, 7);
+    const trendText = (/** @type {TechWatchTypes.TrendEntry[]} */ list) => list.slice(0, 6).map((entry) => entry.term + " ×" + entry.count).join(", ");
+    const trendParts = [];
+    if (trends.keywords.length) trendParts.push("Vos sujets : " + trendText(trends.keywords));
+    if (trends.terms.length) trendParts.push("Ce qui revient : " + trendText(trends.terms));
+    /** @type {HTMLElement} */ (bar.querySelector(".trends")).textContent =
+      trendParts.length ? "Cette semaine — " + trendParts.join(" · ") : "";
+
     const statuses = Object.entries(context.state.sources).map(([key, status]) => {
       const label = context.sourceLabels[key] || key;
       return status.error
         ? h("span", { class: "chip source-error", title: status.error }, label + " — " + status.error)
         : h("span", { class: "chip source-ok" }, label + (status.count !== undefined ? " · " + status.count : ""));
     });
-    const visible = TechWatch.curate.rank(
-      context.items.filter((item) => !TechWatch.curate.isMuted(item, context.settings.muted)),
-      context.settings, context.now).slice(0, 150);
-    fill(container,
-      h("div", { class: "sources" }, statuses.length ? statuses : h("span", { class: "muted" }, "Aucune source lue pour l'instant — « Rafraîchir ».")),
+    fill(/** @type {HTMLElement} */ (bar.querySelector(".sources")),
+      statuses.length ? statuses : h("span", { class: "muted" }, "Aucune source lue pour l'instant — « Rafraîchir »."));
+
+    const visible = TechWatch.curate.search(context.items, context.settings, context.now, {
+      query: filters.query, source: filters.source, days: filters.days,
+      unreadOnly: filters.unreadOnly, savedOnly: filters.savedOnly, limit: 150,
+    });
+    const filtered = filters.query || filters.source || filters.days || filters.unreadOnly || filters.savedOnly;
+    fill(/** @type {HTMLElement} */ (bar.querySelector(".results")),
       visible.length
         ? h("ul", { class: "items" }, visible.map((item) => itemRow(item, context)))
-        : h("p", { class: "empty" }, context.busy.refresh ? "Lecture des sources…" : "Rien pour l'instant."));
+        : h("p", { class: "empty" }, context.busy.refresh ? "Lecture des sources…"
+          : filtered ? "Aucun article ne correspond." : "Rien pour l'instant."));
   }
 
   // MARK: - Settings
@@ -294,6 +383,20 @@
         preview));
   }
 
+  /** The reader's profile, saved when the field loses focus. @param {TechWatchTypes.ViewContext} context */
+  function profileEditor(context) {
+    const area = /** @type {HTMLTextAreaElement} */ (h("textarea", {
+      name: "profile", class: "prompt short", rows: "3", spellcheck: "true", value: context.settings.profile,
+      placeholder: "Ex. : je développe une app macOS en Swift qui pilote des agents de code ; je suis Claude Code, MCP et SwiftUI.",
+    }));
+    area.maxLength = TechWatch.settings.PROFILE_MAX;
+    area.addEventListener("blur", () => {
+      if (area.value.trim() === context.settings.profile.trim()) return;
+      context.actions.updateSettings((draft) => { draft.profile = area.value; });
+    });
+    return area;
+  }
+
   /** @param {HTMLElement} container @param {TechWatchTypes.ViewContext} context */
   function renderSettings(container, context) {
     const { settings, actions } = context;
@@ -326,6 +429,17 @@
           h("input", { type: "number", name: "maxItems", min: "5", max: "60", value: String(settings.maxItems),
                        on: onChange((draft, value) => { draft.maxItems = Number(value); }) }))),
       h("p", { class: "hint" }, "Claude écrit le résumé avec votre compte Claude Code, sans aucun outil : il ne voit que les titres et extraits. Le coût compte sur votre forfait."),
+      h("div", { class: "row" },
+        h("label", {}, "Synthèse de la semaine",
+          h("select", { name: "weeklyDay", on: onChange((draft, value) => { draft.weeklyDay = Number(value); }) },
+            [["-1", "jamais"], ["1", "le lundi"], ["2", "le mardi"], ["3", "le mercredi"], ["4", "le jeudi"],
+             ["5", "le vendredi"], ["6", "le samedi"], ["0", "le dimanche"]].map(([value, label]) =>
+              h("option", { value, selected: String(settings.weeklyDay) === value }, label))))),
+      h("p", { class: "hint" }, "Le jour dit, après le digest du matin, Claude relit les sept derniers digests et en tire les tendances."),
+
+      h("h2", {}, "Votre profil"),
+      h("p", { class: "hint" }, "Quelques lignes sur ce que vous faites : Claude met en avant ce qui touche votre stack et propose des choses à essayer."),
+      profileEditor(context),
 
       h("h2", {}, "Session Claude"),
       h("p", { class: "hint" }, "Ce que Claude reçoit quand vous envoyez un article avec « → session Claude ». Loom vous le montre encore dans sa feuille de lancement, où vous pouvez le retoucher pour cette fois."),
@@ -373,6 +487,22 @@
                                     on: onChange((draft, _value, input) => { draft.lobsters.enabled = input.checked; }) }), "Lire Lobsters")),
       listEditor({ name: "lobstersTag", values: settings.lobsters.tags, placeholder: "tag (vide : la une)",
                    onAdd: (text) => actions.editList("lobstersTags", "add", text), onRemove: (value) => actions.editList("lobstersTags", "remove", value) }),
+
+      h("h2", {}, "dev.to"),
+      listEditor({ name: "devtoTag", values: settings.devto.tags, placeholder: "tag : swift, ai, webdev…",
+                   describe: (value) => ["#" + value],
+                   onAdd: (text) => actions.editList("devtoTags", "add", text), onRemove: (value) => actions.editList("devtoTags", "remove", value) }),
+
+      h("h2", {}, "Dépôts GitHub montants"),
+      h("p", { class: "hint" }, "Les dépôts créés cette semaine qui gagnent déjà des étoiles — par langage, ou tous."),
+      h("div", { class: "row" },
+        h("label", {}, h("input", { type: "checkbox", name: "trending", checked: settings.trending.enabled,
+                                    on: onChange((draft, _value, input) => { draft.trending.enabled = input.checked; }) }), "Suivre les dépôts montants"),
+        h("label", {}, "Étoiles au moins",
+          h("input", { type: "number", name: "minStars", min: "5", max: "5000", value: String(settings.trending.minStars),
+                       on: onChange((draft, value) => { draft.trending.minStars = Number(value); }) }))),
+      listEditor({ name: "language", values: settings.trending.languages, placeholder: "langage (vide : tous)",
+                   onAdd: (text) => actions.editList("languages", "add", text), onRemove: (value) => actions.editList("languages", "remove", value) }),
 
       h("h2", {}, "Flux RSS / Atom"),
       h("p", { class: "hint" }, "Loom vous demande d'autoriser chaque nouveau site. Une page web qui annonce son flux convient aussi."),

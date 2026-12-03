@@ -117,3 +117,15 @@ textarea.prompt:focus { outline: none; border-color: var(--accent); }
   font: 12px/1.55 ui-monospace, "SF Mono", Menlo, monospace; color: var(--text-2);
 }
 .prompt-editor summary { cursor: pointer; color: var(--text-2); }
+
+.grow { flex: 1; }
+.wrap { white-space: normal !important; }
+.chip.breaking { background: color-mix(in srgb, var(--danger) 28%, transparent); color: var(--text); }
+.link.saved { color: var(--warn); }
+.card.try { border-color: color-mix(in srgb, var(--accent) 45%, var(--border)); }
+.toolbar .row { margin: 10px 0 4px; }
+.trends { margin: 4px 0; font-size: 12px; }
+input[type="search"] {
+  background: var(--surface); border: 1px solid var(--border); border-radius: 6px; padding: 4px 8px;
+}
+textarea.prompt.short { min-height: 64px; font-family: inherit; font-size: 13px; }
