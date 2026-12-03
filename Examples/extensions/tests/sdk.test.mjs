@@ -19,6 +19,8 @@ function makePage({ reply, boot } = {}) {
   };
   const window = {
     console,
+    setTimeout,
+    clearTimeout,
     TextDecoder,
     TextEncoder,
     URL,
@@ -205,4 +207,35 @@ test("the new namespaces are frozen like the others", () => {
   const page = makePage();
   assert.ok(Object.isFrozen(page.loom.claude));
   assert.ok(Object.isFrozen(page.loom.network));
+});
+
+test("tools (ADR-0028): a tool.call runs its handler and answers tools.respond — a result, or the error", async () => {
+  const page = makePage({ reply: answer({ ok: true }) });
+  const seen = [];
+  page.loom.tools.handle("search", (args, call) => {
+    seen.push([args.query, call.name]);
+    return { items: [args.query] };
+  });
+  page.loom.tools.handle("broken", () => { throw new Error("no such item"); });
+  page.window.__loomEmit(JSON.stringify({ name: "tool.call", payload: { callId: "c1", name: "search", arguments: { query: "mcp" } } }));
+  page.window.__loomEmit(JSON.stringify({ name: "tool.call", payload: { callId: "c2", name: "broken", arguments: {} } }));
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(seen, [["mcp", "search"]]);
+  const responses = plain(page.posted.filter((request) => request.method === "tools.respond").map((request) => request.params));
+  assert.deepEqual(responses, [
+    { callId: "c1", result: { items: ["mcp"] } },
+    { callId: "c2", error: { message: "no such item" } },
+  ]);
+});
+
+test("tools: a call that arrives before its handler waits for it", async () => {
+  const page = makePage({ reply: answer({ ok: true }) });
+  page.window.__loomEmit(JSON.stringify({ name: "tool.call", payload: { callId: "early", name: "digest", arguments: {} } }));
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(page.posted.length, 0);
+  const off = page.loom.tools.handle("digest", async () => "# Digest");
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.deepEqual(plain(page.posted.map((request) => request.params)), [{ callId: "early", result: "# Digest" }]);
+  assert.equal(typeof off, "function");
+  assert.ok(Object.isFrozen(page.loom.tools));
 });

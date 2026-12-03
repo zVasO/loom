@@ -116,7 +116,8 @@ struct APIProtocolTests {
         }
         for method in APIMethod.allCases where !method.isBrowser {
             #expect(method.allowsGlobalScope == !(method.isWorkflow || method.isQuest))
-            #expect(APIToolCatalog.spec(for: method).resultFormat == (method == .libraryReference ? .content : .json))
+            #expect(APIToolCatalog.spec(for: method).resultFormat
+                    == (method == .libraryReference || method == .extensionCall ? .content : .json))
         }
     }
 
@@ -168,6 +169,25 @@ struct APIProtocolTests {
         }
         #expect(APIToolCatalog.tools(browser: false).contains { $0.method == .questSubmit })
         #expect(APIToolCatalog.tools(browser: true).contains { $0.method == .questNote })
+    }
+
+    @Test("the extension tools (ADR-0028): every session lists them, any token; a call is never pre-approved")
+    func outilsDExtension() throws {
+        let methods = APIMethod.allCases.filter(\.isExtension)
+        #expect(methods == [.extensionList, .extensionCall])
+        for method in methods {
+            #expect(method.allowsGlobalScope && !method.requiresGlobalScope, "\(method.rawValue)")
+            #expect(APIToolCatalog.tools(browser: false).contains { $0.method == method })
+            #expect(APIToolCatalog.tools(browser: true).contains { $0.method == method })
+        }
+        #expect(APIToolCatalog.spec(for: .extensionList).preapprovable)
+        #expect(!APIToolCatalog.spec(for: .extensionCall).preapprovable, "a tool may act: the person decides")
+        #expect(APIMethod.extensionCall.appDeadline == .seconds(240))
+        #expect(APIToolCatalog.agentInstructions(browser: false).contains("loom_extension_list"))
+        let params = try JSONValue.from(APIExtensionCallParams(extension: "tech-watch", tool: "search",
+                                                               arguments: .object(["query": .string("mcp")])))
+        #expect(params["extension"] == .string("tech-watch"))
+        #expect(try params.decode(APIExtensionCallParams.self).tool == "search")
     }
 
     @Test("the workflow tools are listed for a run's sessions only, each its own")

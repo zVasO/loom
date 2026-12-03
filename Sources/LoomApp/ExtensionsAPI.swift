@@ -116,6 +116,38 @@ extension AppModel: ExtensionAppServices {
         try extensions.revokeHostsAsked(hosts, for: extensionID)
     }
 
+    // ADR-0028: tools answered to the agents.
+
+    public func respondToToolCall(_ response: BridgeToolResponseParams, for extensionID: String) -> Bool {
+        extensions.toolCalls.respond(response, from: extensionID)
+    }
+
+    /// `extension.list` and `extension.call`. Any token may ask: what a tool
+    /// reaches is the extension's own, within its permissions — the person
+    /// granted `agents` for exactly that.
+    func handleExtensionToolRequest(_ method: APIMethod, _ request: APIRequest) async throws -> APIResponse {
+        switch method {
+        case .extensionList:
+            return .ok(request.id, APIExtensionListResult(extensions: extensions.agentToolCatalog()))
+        case .extensionCall:
+            let params = try request.decodeParams(APIExtensionCallParams.self)
+            let value = try await extensions.callTool(params.extension, tool: params.tool,
+                                                      arguments: params.arguments ?? .object([:]))
+            return .ok(request.id, Self.toolContent(value))
+        default:
+            throw APIError(code: .unknownMethod, message: "unknown method \(method.rawValue)")
+        }
+    }
+
+    /// A string as the agent will read it (Markdown); anything else as JSON.
+    static func toolContent(_ value: JSONValue) -> APIToolContent {
+        if case .string(let text) = value { return APIToolContent(text: text) }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+        let text = (try? encoder.encode(value)).map { String(decoding: $0, as: UTF8.self) } ?? "null"
+        return APIToolContent(text: text)
+    }
+
     /// Hands the extensions the sessions as they now are — skipped when no
     /// open extension may read them.
     func publishSessionSnapshot() {

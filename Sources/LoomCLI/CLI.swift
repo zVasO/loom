@@ -33,6 +33,11 @@ public enum CLI {
         case workflow(APIMethod, JSONValue)
         /// A workflow library tool (ADR-0020), its parameters as JSON.
         case library(APIMethod, JSONValue)
+        /// The tools Loom's extensions answer (ADR-0028).
+        case extensionList
+        /// `argument`: a JSON object, a bare value for the tool's one
+        /// obvious parameter, or nothing.
+        case extensionCall(extension: String, tool: String, argument: String)
     }
 
     public struct Options: Equatable {
@@ -95,6 +100,10 @@ public enum CLI {
                                             validate, workflow_save, block_save, ruleset_save,
                                             expert_save, schedule_save, run_request <id> (proposals)
       loom quest submit|note <json>         a PR review session's quest: hand it to Loom, note a round
+      loom extension list                   the tools your Loom extensions answer
+      loom extension call <ext> <tool> [json|value]
+                                            call one: loom extension call tech-watch digest,
+                                            loom extension call tech-watch search mcp
       loom docs                             the API reference, as Markdown
       loom mcp                              serve the API as MCP tools on stdio
 
@@ -210,6 +219,22 @@ public enum CLI {
             return (.library(spec.method, try libraryParams(name: name,
                                                             argument: rest.dropFirst().joined(separator: " "))),
                     options)
+        case ("extension", _), ("ext", _):
+            let verb = rest.first ?? ""
+            switch verb {
+            case "list", "": return (.extensionList, options)
+            case "call":
+                let tail = Array(rest.dropFirst())
+                guard let target = tail.first else { throw ParseError.missingArgument("extension (see loom extension list)") }
+                guard tail.count >= 2 else { throw ParseError.missingArgument("tool (see loom extension list)") }
+                return (.extensionCall(extension: target, tool: tail[1],
+                                       argument: tail.dropFirst(2).joined(separator: " ")), options)
+            default:
+                // `loom extension tech-watch digest`: call is implied.
+                guard rest.count >= 2 else { throw ParseError.unknownCommand("extension \(verb)") }
+                return (.extensionCall(extension: rest[0], tool: rest[1],
+                                       argument: rest.dropFirst(2).joined(separator: " ")), options)
+            }
         case ("workflow", _):
             guard let tool = rest.first else { throw ParseError.missingArgument("workflow tool (see loom docs)") }
             let name = tool.hasPrefix("loom_workflow_") ? tool : "loom_workflow_" + tool
@@ -419,6 +444,10 @@ public enum CLI {
         }
         do {
             let result = try execute(command, options: options, client: connection.client)
+            if case .extensionCall = command, let content = try? result.decode(APIToolContent.self) {
+                output(content.text + "\n")
+                return content.isError == true ? 1 : 0
+            }
             if case .library(.libraryReference, _) = command, let content = try? result.decode(APIToolContent.self) {
                 output(content.text + "\n")
                 return 0
@@ -521,8 +550,64 @@ public enum CLI {
         case .workflow(let method, let params):
             // Always the session's own token: a workflow method has no other scope.
             return try client.call(method, params: params, as: JSONValue.self)
+        case .extensionList:
+            return try client.call(.extensionList, params: .object([:]))
+        case .extensionCall(let target, let tool, let argument):
+            let arguments: JSONValue
+            if let parsed = try extensionArguments(argument) {
+                arguments = parsed
+            } else {
+                // A bare value: the tool's one obvious parameter, read from its schema.
+                let catalog = try client.call(.extensionList, params: .object([:]), as: APIExtensionListResult.self)
+                arguments = try primaryArgument(argument, extension: target, tool: tool, catalog: catalog)
+            }
+            return try client.call(.extensionCall, params: try JSONValue.from(
+                APIExtensionCallParams(extension: target, tool: tool, arguments: arguments)), as: JSONValue.self)
         case .help, .docs, .mcp:
             return .null   // handled before execute
+        }
+    }
+
+    /// Empty: no arguments; a JSON object: as is; anything else: nil — a bare
+    /// value, for `primaryArgument`.
+    public static func extensionArguments(_ argument: String) throws -> JSONValue? {
+        let text = argument.trimmingCharacters(in: .whitespaces)
+        if text.isEmpty { return .object([:]) }
+        guard text.hasPrefix("{") else { return nil }
+        guard let value = try? JSONDecoder().decode(JSONValue.self, from: Data(text.utf8)), case .object = value else {
+            throw ParseError.invalidArgument("the arguments are not a JSON object: \(text)")
+        }
+        return value
+    }
+
+    /// `search mcp` → `{"query": "mcp"}`: the tool's first required parameter,
+    /// or its only one; a number when the schema says so.
+    public static func primaryArgument(_ text: String, extension target: String, tool: String,
+                                catalog: APIExtensionListResult) throws -> JSONValue {
+        let wanted = target.lowercased()
+        let candidates = catalog.extensions.filter { $0.id == wanted || $0.id.hasSuffix("." + wanted) }
+        guard let found = candidates.first?.tools.first(where: { $0.name == tool }) else {
+            throw ParseError.invalidArgument("\(target) has no tool \(tool) (see loom extension list)")
+        }
+        var properties: [String: JSONValue] = [:]
+        if case .object(let object)? = found.inputSchema["properties"] { properties = object }
+        var required: [String] = []
+        if case .array(let names)? = found.inputSchema["required"] { required = names.compactMap(\.stringValue) }
+        guard let key = required.first ?? (properties.count == 1 ? properties.keys.first : nil) else {
+            throw ParseError.invalidArgument("\(tool) takes its arguments as a JSON object (see loom extension list)")
+        }
+        let value = text.trimmingCharacters(in: .whitespaces)
+        switch properties[key]?["type"]?.stringValue {
+        case "number", "integer":
+            guard let number = Double(value) else { throw ParseError.invalidArgument("\(key) is a number") }
+            return .object([key: .number(number)])
+        case "boolean":
+            return .object([key: .bool(["true", "yes", "1", "oui"].contains(value.lowercased()))])
+        case "array":
+            return .object([key: .array(value.split(separator: ",").map {
+                .string($0.trimmingCharacters(in: .whitespaces)) })])
+        default:
+            return .object([key: .string(value)])
         }
     }
 

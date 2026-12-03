@@ -95,6 +95,59 @@ public enum LoomSDKScript {
     }
   }
 
+  // ADR-0028: tools answered to the agents. A call that arrives before its
+  // handler is registered waits ten seconds for it, then fails.
+  const toolHandlers = new Map();
+  const earlyCalls = new Map();
+  function errorText(error) {
+    return String(error && error.message !== undefined ? error.message : error);
+  }
+  function respondTool(callId, outcome) {
+    return call("tools.respond", Object.assign({ callId }, outcome)).catch((error) => {
+      if (outcome.result === undefined) return console.warn("[loom] tools.respond", error);
+      // A result that is not JSON, or too large: the agent hears why.
+      return call("tools.respond", { callId, error: { message: errorText(error) } })
+        .catch((again) => console.warn("[loom] tools.respond", again));
+    });
+  }
+  function runTool(handler, payload) {
+    const callId = String(payload.callId);
+    Promise.resolve()
+      .then(() => handler(payload.arguments && typeof payload.arguments === "object" ? payload.arguments : {},
+                          { callId, name: payload.name }))
+      .then(
+        (result) => respondTool(callId, { result: result === undefined ? null : result }),
+        (error) => respondTool(callId, { error: { message: errorText(error) } })
+      );
+  }
+  function toolCall(payload) {
+    if (!payload || typeof payload.callId !== "string" || typeof payload.name !== "string") return;
+    const handler = toolHandlers.get(payload.name);
+    if (handler) return runTool(handler, payload);
+    const timer = setTimeout(() => {
+      const list = earlyCalls.get(payload.name) || [];
+      const index = list.findIndex((entry) => entry.payload === payload);
+      if (index >= 0) list.splice(index, 1);
+      respondTool(payload.callId, { error: { message: "the extension has no handler for the tool " + payload.name } });
+    }, 10000);
+    if (!earlyCalls.has(payload.name)) earlyCalls.set(payload.name, []);
+    earlyCalls.get(payload.name).push({ payload, timer });
+  }
+  function handleTool(name, handler) {
+    if (typeof handler !== "function") throw new TypeError("loom.tools.handle needs a function");
+    const key = String(name);
+    toolHandlers.set(key, handler);
+    const waiting = earlyCalls.get(key) || [];
+    earlyCalls.delete(key);
+    for (const entry of waiting) {
+      clearTimeout(entry.timer);
+      runTool(handler, entry.payload);
+    }
+    return () => {
+      if (toolHandlers.get(key) === handler) toolHandlers.delete(key);
+    };
+  }
+
   function kebab(token) {
     return String(token).replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase());
   }
@@ -127,6 +180,7 @@ public enum LoomSDKScript {
         theme = event.payload;
         applyTheme();
       }
+      if (event.name === "tool.call") toolCall(event.payload);
       dispatch(event.name, event.payload);
     },
     writable: false,
@@ -256,6 +310,9 @@ public enum LoomSDKScript {
       granted: () => call("network.granted"),
       revoke: (hosts) => call("network.revoke", { hosts: toHosts(hosts) }).then(() => undefined),
     },
+    tools: {
+      handle: handleTool,
+    },
   };
 
   Object.freeze(loom.projects);
@@ -267,6 +324,7 @@ public enum LoomSDKScript {
   Object.freeze(loom.alarms);
   Object.freeze(loom.claude);
   Object.freeze(loom.network);
+  Object.freeze(loom.tools);
   Object.defineProperty(window, "loom", { value: Object.freeze(loom), writable: false, configurable: false });
 })();
 """#

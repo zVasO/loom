@@ -130,6 +130,8 @@ public enum BridgeMethod: String, CaseIterable, Sendable {
     case networkRequest = "network.request"
     case networkGranted = "network.granted"
     case networkRevoke = "network.revoke"
+    // ADR-0028: the answer to a tool an agent called.
+    case toolsRespond = "tools.respond"
 
     public enum Requirement: Equatable, Sendable, CustomStringConvertible {
         case sessions(ExtensionPermissions.SessionAccess)
@@ -138,6 +140,7 @@ public enum BridgeMethod: String, CaseIterable, Sendable {
         case ui(ExtensionPermissions.UIAccess)
         case optionalNetwork
         case claude(ExtensionPermissions.ClaudeAccess)
+        case agents
 
         public var description: String {
             switch self {
@@ -147,6 +150,7 @@ public enum BridgeMethod: String, CaseIterable, Sendable {
             case .ui(let access): return "ui: \(access.rawValue)"
             case .optionalNetwork: return "optionalNetwork"
             case .claude(let access): return "claude: \(access.rawValue)"
+            case .agents: return "agents"
             }
         }
     }
@@ -165,6 +169,7 @@ public enum BridgeMethod: String, CaseIterable, Sendable {
         case .httpFetch: return .network
         case .claudeComplete: return .claude(.complete)
         case .networkRequest, .networkRevoke: return .optionalNetwork
+        case .toolsRespond: return .agents
         }
     }
 }
@@ -484,6 +489,7 @@ public struct BridgeEvent: Codable, Equatable, Sendable {
     public static let alarmName = "alarm"
     public static let overlayDismissedName = "overlay.dismissed"
     public static let networkChangedName = "network.changed"
+    public static let toolCallName = "tool.call"
 
     public static func themeChanged(_ theme: BridgeTheme) -> BridgeEvent {
         BridgeEvent(name: themeChangedName, payload: (try? JSONValue.from(theme)) ?? .null)
@@ -532,12 +538,21 @@ public struct BridgeEvent: Codable, Equatable, Sendable {
         ]))
     }
 
+    /// An agent called one of the extension's tools (ADR-0028): the page
+    /// answers with `tools.respond` and the same `callId`.
+    public static func toolCall(callId: String, name: String, arguments: JSONValue) -> BridgeEvent {
+        BridgeEvent(name: toolCallName, payload: .object([
+            "callId": .string(callId), "name": .string(name), "arguments": arguments,
+        ]))
+    }
+
     /// The permission a page needs to hear this event: session events carry
     /// what `sessions.list` would, and are held to the same grant.
     public var requirement: BridgeMethod.Requirement? {
         switch name {
         case Self.sessionsChangedName, Self.sessionStateChangedName: return .sessions(.read)
         case Self.networkChangedName: return .optionalNetwork
+        case Self.toolCallName: return .agents
         default: return nil
         }
     }

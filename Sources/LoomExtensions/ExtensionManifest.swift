@@ -28,13 +28,28 @@ public struct ExtensionManifest: Codable, Equatable, Sendable {
         /// Commands listed in the ⌘K palette; running one opens the
         /// extension's view and sends it a `command` event.
         public var commands: [Command]
+        /// Tools the agents may call (ADR-0028); needs `"agents": true`.
+        public var tools: [ExtensionTool]
 
-        public init(commands: [Command] = []) { self.commands = commands }
+        public init(commands: [Command] = [], tools: [ExtensionTool] = []) {
+            self.commands = commands
+            self.tools = tools
+        }
 
         public init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: CodingKeys.self)
             commands = try container.decodeIfPresent([Command].self, forKey: .commands) ?? []
+            tools = try container.decodeIfPresent([ExtensionTool].self, forKey: .tools) ?? []
         }
+
+        /// Only what is set: a manifest without tools encodes as before.
+        public func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(commands, forKey: .commands)
+            if !tools.isEmpty { try container.encode(tools, forKey: .tools) }
+        }
+
+        private enum CodingKeys: String, CodingKey { case commands, tools }
     }
 
     public struct Command: Codable, Equatable, Sendable, Identifiable {
@@ -138,6 +153,28 @@ public struct ExtensionManifest: Codable, Equatable, Sendable {
             guard !title.isEmpty, title.count <= 80 else {
                 throw ManifestError.invalid(field: "contributes.commands", reason:
                     "command \"\(command.id)\" needs a title of 1 to 80 characters")
+            }
+        }
+        try validateTools()
+    }
+
+    /// ADR-0028: unique names, each described, and the grant that serves them.
+    private func validateTools() throws {
+        guard !contributes.tools.isEmpty else { return }
+        guard permissions.agents else {
+            throw ManifestError.invalid(field: "contributes.tools", reason:
+                "tools are answered to the agents: add \"agents\": true to permissions")
+        }
+        guard contributes.tools.count <= ExtensionTool.maxPerExtension else {
+            throw ManifestError.invalid(field: "contributes.tools", reason:
+                "\(ExtensionTool.maxPerExtension) tools at most")
+        }
+        var names = Set<String>()
+        for tool in contributes.tools {
+            try tool.validate()
+            guard names.insert(tool.name).inserted else {
+                throw ManifestError.invalid(field: "contributes.tools", reason:
+                    "tool \"\(tool.name)\" is declared twice")
             }
         }
     }

@@ -162,7 +162,16 @@ declare namespace Loom {
     "overlay.dismissed": { reason: "user" | "timeout" | "extension" | "replaced"; page: string };
     /** The user revoked hosts in Settings; `granted` is what is left. */
     "network.changed": { granted: string[] };
+    /** An agent called one of the tools the manifest declares (ADR-0028). `loom.tools.handle` answers it. */
+    "tool.call": { callId: string; name: string; arguments: Record<string, unknown> };
   }
+
+  /**
+   * Answers one tool of `contributes.tools` (needs `"agents": true`). What it
+   * returns — JSON, 256 KB at most; a string reads as Markdown to the agent —
+   * goes back to the agent; what it throws becomes the agent's error.
+   */
+  type ToolHandler = (args: Record<string, any>, call: { callId: string; name: string }) => unknown | Promise<unknown>;
 
   interface SDK {
     readonly apiVersion: 1;
@@ -233,6 +242,10 @@ declare namespace Loom {
       request(hosts: string | string[]): Promise<HostsGrant>;
       granted(): Promise<HostsList>;
       revoke(hosts: string | string[]): Promise<void>;
+    };
+    tools: {
+      /** Registers the handler of a declared tool; returns what unregisters it. */
+      handle(name: string, handler: ToolHandler): () => void;
     };
   }
 }
