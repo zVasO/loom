@@ -171,6 +171,7 @@ struct WorkflowsView: View {
                         }
                     }
                     Button("Browse the templates…") { workflows.detail = .gallery }
+                    Button("New arena…") { workflows.arenaRequest = .init() }
                     Divider()
                     Button("✦ Create with AI…") { Task { await model.startWorkflowBuilder() } }
                     Button("Blank workflow") {
