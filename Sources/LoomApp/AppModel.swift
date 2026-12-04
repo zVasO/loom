@@ -695,11 +695,9 @@ public final class AppModel {
             workspaceSections.prune(keeping: known)
             if workspaceSections != sectionsBefore { saveWorkspaceSections() }
             // A member whose session or workspace is gone for good leaves the map.
-            let staleMembers = workspaceMembers.filter { !known.contains($0.key) || !known.contains($0.value) }
-            if !staleMembers.isEmpty {
-                for id in staleMembers.keys { workspaceMembers.removeValue(forKey: id) }
-                saveWorkspaceMembers()
-            }
+            let membersBefore = workspaceMembership
+            workspaceMembership.prune(keeping: known)
+            if workspaceMembership != membersBefore { saveWorkspaceMembers() }
         }
         if selectedProject == nil { selectedProject = lastOpenedProject ?? projects.first?.id }
         resolveProjectRepoNames()
@@ -2500,7 +2498,7 @@ public final class AppModel {
     /// worktree, its card), keyed by their own id → the workspace's parent
     /// session. A display link, kept across launches: the member stays a
     /// session of its own — its record, its conversation, its Resume.
-    public private(set) var workspaceMembers: [SessionID: SessionID] = {
+    public private(set) var workspaceMembership: WorkspaceMembers = {
         let raw = (UserDefaults.standard.dictionary(forKey: "loom.workspace.members") as? [String: String]) ?? [:]
         var members: [SessionID: SessionID] = [:]
         for (child, parent) in raw {
@@ -2508,10 +2506,13 @@ public final class AppModel {
                 members[SessionID(c)] = SessionID(p)
             }
         }
-        return members
+        return WorkspaceMembers(members)
     }()
 
-    private func saveWorkspaceMembers() {
+    /// Member session → the workspace's root session.
+    public var workspaceMembers: [SessionID: SessionID] { workspaceMembership.parents }
+
+    func saveWorkspaceMembers() {
         let raw = Dictionary(uniqueKeysWithValues: workspaceMembers.map {
             ($0.key.rawValue.uuidString, $0.value.rawValue.uuidString)
         })
@@ -2525,7 +2526,7 @@ public final class AppModel {
 
     /// The member leaves its workspace's card (archived, or its workspace gone).
     public func forgetWorkspaceMember(_ id: SessionID) {
-        guard workspaceMembers.removeValue(forKey: id) != nil else { return }
+        guard workspaceMembership.detach(id) else { return }
         saveWorkspaceMembers()
     }
 
@@ -2573,7 +2574,7 @@ public final class AppModel {
             // Filed before it is listed: the sidebar never shows it as a card
             // of its own. (Not before the launch: a reload meanwhile would
             // prune a member it does not know yet.)
-            workspaceMembers[id] = workspaceID
+            workspaceMembership.add(id, to: workspaceID)
             saveWorkspaceMembers()
             await cacheSurface(for: id)
             tokenRegistry.register(token: token, session: id)

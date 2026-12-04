@@ -26,6 +26,9 @@ public enum CLI {
         case sectionDelete(String)
         case sectionReorder(section: String, offset: Int)
         case sectionSet(String?)
+        /// Into another workspace (its session id), or out of its own (nil),
+        /// its card then filed in a section.
+        case sessionMove(workspace: String?, section: String?)
         case sessions(includeArchived: Bool)
         /// One of the session browser's tools (ADR-0014), its parameters as JSON.
         case browser(APIMethod, JSONValue)
@@ -44,6 +47,8 @@ public enum CLI {
         public var archived = false
         /// Where a browser screenshot is copied.
         public var out: String?
+        /// `session move none --section <s>`: where the new workspace's card goes.
+        public var section: String?
         public init() {}
     }
 
@@ -70,6 +75,9 @@ public enum CLI {
       loom version                          protocol and app versions
       loom session get                      your session: title, state, badges…
       loom session title <title>            rename your session
+      loom session move <workspace>         make your session a row of another workspace (its session id)
+      loom session move none [--section s]  out of its workspace: a workspace of its own,
+                                            filed in a section (or with its project)
       loom badge list                       the badge catalog
       loom badge create <name> [--color #RRGGBB]
       loom badge set <name>…                replace your session's badges
@@ -103,6 +111,7 @@ public enum CLI {
       --socket <path>    Loom's socket (default: $LOOM_SOCKET, then Loom's support directory)
       --token <token>    the token to use (default: $LOOM_SESSION_TOKEN)
       --global           use Loom's global token (api-token in its support directory)
+      --section <s>      session move none: the section the new workspace goes in
     """
 
     /// Words → command + options. Flags may appear anywhere.
@@ -115,13 +124,14 @@ public enum CLI {
             case "--help", "-h": return (.help, options)
             case "--global": options.global = true
             case "--archived": options.archived = true
-            case "--socket", "--token", "--session", "--color", "--out":
+            case "--socket", "--token", "--session", "--color", "--out", "--section":
                 guard let value = iterator.next() else { throw ParseError.missingValue(argument) }
                 switch argument {
                 case "--socket": options.socket = value
                 case "--token": options.token = value
                 case "--session": options.sessionId = value
                 case "--out": options.out = value
+                case "--section": options.section = value
                 default: options.color = value
                 }
             default: words.append(argument)
@@ -131,6 +141,9 @@ public enum CLI {
         let rest = Array(words.dropFirst())
         if options.out != nil, first != "browser" {
             throw ParseError.invalidArgument("--out applies to browser take_screenshot only")
+        }
+        if options.section != nil, !(first == "session" && rest.first == "move") {
+            throw ParseError.invalidArgument("--section applies to session move only")
         }
         switch (first, rest.first ?? "") {
         case ("help", _): return (.help, options)
@@ -143,6 +156,14 @@ public enum CLI {
             let title = rest.dropFirst().joined(separator: " ")
             guard !title.isEmpty else { throw ParseError.missingArgument("title") }
             return (.sessionTitle(title), options)
+        case ("session", "move"):
+            let target = rest.dropFirst().joined(separator: " ")
+            guard !target.isEmpty else { throw ParseError.missingArgument("workspace (a session id, or none)") }
+            let own = APISetWorkspaceParams.meansOwnWorkspace(target)
+            if !own, options.section != nil {
+                throw ParseError.invalidArgument("--section goes with `session move none`: a row shows where its workspace shows")
+            }
+            return (.sessionMove(workspace: own ? nil : target, section: options.section), options)
         case ("badge", "list"): return (.badgeList, options)
         case ("badge", "create"):
             guard let name = rest.dropFirst().first else { throw ParseError.missingArgument("badge name") }
@@ -507,6 +528,10 @@ public enum CLI {
             return try client.call(.sectionReorder, APIReorderSectionParams(section: section, offset: Double(offset)))
         case .sectionSet(let section):
             return try client.call(.sessionSetSection, APISetSectionParams(sessionId: session, section: section))
+        case .sessionMove(let workspace, let section):
+            return try client.call(.sessionSetWorkspace,
+                                   APISetWorkspaceParams(sessionId: session, workspace: workspace ?? "none",
+                                                         section: section))
         case .sessions(let includeArchived):
             return try client.call(.sessionsList,
                                    APISessionsListParams(includeArchived: includeArchived ? true : nil))
