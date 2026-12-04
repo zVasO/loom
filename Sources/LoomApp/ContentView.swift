@@ -765,7 +765,7 @@ struct ContentView: View {
     /// does the rest — what goes wrong shows there, where it already does.
     private var reviewPrompt: PalettePrompt {
         PalettePrompt(
-            title: "Pull request URL — or owner/repo#12",
+            title: "Pull request or stack URL — or owner/repo#12",
             hint: "Return starts the review. The PRs tab opens on it.",
             prefill: {
                 // A pull request's URL just copied is the likely answer;
@@ -773,10 +773,19 @@ struct ContentView: View {
                 guard let copied = NSPasteboard.general.string(forType: .string),
                       copied.utf8.count < 2_000 else { return nil }
                 let text = copied.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard text.contains("github.com/"), PRReference.parse(text) != nil else { return nil }
+                guard text.contains("github.com/"),
+                      PRReference.parse(text) != nil || StackReference.parse(text) != nil else { return nil }
                 return text
             },
             submit: { text in
+                if let stack = StackReference.parse(text) {
+                    tab = .prs
+                    paletteShown = false
+                    Task {
+                        if let problem = await model.openStack(stack, for: .reviews) { model.startupError = problem }
+                    }
+                    return nil
+                }
                 guard let reference = PRReference.parse(text) else {
                     return "Not a pull request: paste its github.com URL, or owner/repo#12."
                 }
@@ -792,16 +801,25 @@ struct ContentView: View {
     /// the Quests tab — the PR's quest is prepared, or opened when it has one.
     private var questPrompt: PalettePrompt {
         PalettePrompt(
-            title: "Pull request URL — or owner/repo#12",
+            title: "Pull request or stack URL — or owner/repo#12",
             hint: "Return prepares its quest. The Quests tab opens on it.",
             prefill: {
                 guard let copied = NSPasteboard.general.string(forType: .string),
                       copied.utf8.count < 2_000 else { return nil }
                 let text = copied.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard text.contains("github.com/"), PRReference.parse(text) != nil else { return nil }
+                guard text.contains("github.com/"),
+                      PRReference.parse(text) != nil || StackReference.parse(text) != nil else { return nil }
                 return text
             },
             submit: { text in
+                if let stack = StackReference.parse(text) {
+                    tab = .quests
+                    paletteShown = false
+                    Task {
+                        if let problem = await model.openStack(stack, for: .quests) { model.startupError = problem }
+                    }
+                    return nil
+                }
                 guard let reference = PRReference.parse(text) else {
                     return "Not a pull request: paste its github.com URL, or owner/repo#12."
                 }

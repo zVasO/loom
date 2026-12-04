@@ -249,7 +249,7 @@ struct QuestChoiceButton: View {
 struct QuestBoard: View {
     let model: AppModel
     let onOpenSession: (SessionID) -> Void
-    /// The pasted PR URL (or `owner/repo#12`) of the field in the header.
+    /// The pasted PR or stack URL of the field in the header.
     @State private var reference = ""
     @State private var referenceProblem: String?
     @State private var referenceBusy = false
@@ -258,32 +258,22 @@ struct QuestBoard: View {
         model.quests.values.sorted { $0.updatedAt > $1.updatedAt }
     }
 
-    /// The open PRs of every project that have no quest yet.
-    private var candidates: [(project: ProjectRecord, pr: GitHubService.PullRequest)] {
-        var result: [(project: ProjectRecord, pr: GitHubService.PullRequest)] = []
-        for project in model.projects {
-            for pr in model.prs(for: project.id) where model.quest(for: pr.number, in: project.id) == nil {
-                result.append((project: project, pr: pr))
-            }
-        }
-        return result
-    }
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DefaultTheme.space(22)) {
                 header
                 referenceField
                 season
-                if !stacks.isEmpty {
-                    VStack(alignment: .leading, spacing: DefaultTheme.space(8)) {
-                        QuestEyebrow(text: "Stacks")
-                        ForEach(stacks, id: \.id) { item in
-                            QuestStackCard(model: model, project: item.project, stack: item.prs)
-                        }
-                    }
+                if !model.questsQueued.isEmpty {
+                    Text("\(model.questsQueued.count) more quest(s) of the stack wait for a free session — two are prepared at a time.")
+                        .themeFont(size: 11.5)
+                        .foregroundStyle(DefaultTheme.secondaryText)
                 }
-                if !records.isEmpty {
+                if records.isEmpty {
+                    Text("Paste a pull request's or a stack's URL above to start a quest.")
+                        .themeFont(size: 12)
+                        .foregroundStyle(DefaultTheme.secondaryText)
+                } else {
                     VStack(alignment: .leading, spacing: DefaultTheme.space(8)) {
                         QuestEyebrow(text: "In play")
                         ForEach(records) { record in
@@ -291,49 +281,27 @@ struct QuestBoard: View {
                         }
                     }
                 }
-                VStack(alignment: .leading, spacing: DefaultTheme.space(8)) {
-                    QuestEyebrow(text: "Pull requests to review")
-                    if candidates.isEmpty {
-                        Text(model.projects.isEmpty ? "Add a project to see its pull requests."
-                                                    : "No open pull request without a quest.")
-                            .themeFont(size: 12)
-                            .foregroundStyle(DefaultTheme.secondaryText)
-                    }
-                    ForEach(candidates, id: \.pr.url) { item in
-                        candidateRow(item.project, item.pr)
-                    }
-                }
             }
             .padding(DefaultTheme.space(24))
             .frame(maxWidth: DefaultTheme.size(920), alignment: .leading)
             .frame(maxWidth: .infinity)
         }
-        .task { await model.ensurePRs(for: model.projects.map(\.id)) }
     }
 
-    /// The stacked PRs of every project, bottom first.
-    private var stacks: [(id: String, project: ProjectRecord, prs: [GitHubService.PullRequest])] {
-        model.projects.flatMap { project in
-            model.prStacks(in: project.id).map { stack in
-                (id: "\(project.id.rawValue.uuidString)#\(stack.first?.number ?? 0)", project: project, prs: stack)
-            }
-        }
-    }
-
-    /// "Start a quest from a PR": its URL pasted, Return prepares its quest
-    /// (or opens it when it has one); "Whole stack" prepares the quests of
-    /// the stack it belongs to.
+    /// The way into a quest: a PR's URL (or `owner/repo#12`) prepares its
+    /// quest, or opens it when it has one; a stack's URL
+    /// (`github.com/o/r/stack/42`) prepares the quests of all its PRs. The
+    /// tab asks GitHub for nothing else: the reviewer picks what to review.
     private var referenceField: some View {
         VStack(alignment: .leading, spacing: DefaultTheme.space(6)) {
             HStack(spacing: DefaultTheme.space(8)) {
                 HStack(spacing: DefaultTheme.space(6)) {
                     LucideIcon(.gitPullRequest, size: 13)
                         .foregroundStyle(DefaultTheme.secondaryText)
-                    TextField("Pull request URL — or owner/repo#12 — Return starts its quest",
-                              text: $reference)
+                    TextField("Pull request or stack URL — Return starts the quest", text: $reference)
                         .textFieldStyle(.plain)
                         .themeFont(size: 12)
-                        .onSubmit { submitReference(wholeStack: false) }
+                        .onSubmit { submitReference() }
                         .onExitCommand { reference = "" }
                     if referenceBusy { ProgressView().controlSize(.mini) }
                 }
@@ -341,13 +309,7 @@ struct QuestBoard: View {
                 .background(DefaultTheme.surface, in: RoundedRectangle(cornerRadius: DefaultTheme.radius(6)))
                 .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(6))
                     .stroke(DefaultTheme.fieldBorder, lineWidth: 1))
-                GhostButton("Whole stack", systemImage: "square.stack.3d.up") {
-                    submitReference(wholeStack: true)
-                }
-                .help("Prepare the quests of every PR of the stack this PR belongs to")
-                AccentButton("Start quest", systemImage: "sparkles") {
-                    submitReference(wholeStack: false)
-                }
+                AccentButton("Start quest", systemImage: "sparkles") { submitReference() }
             }
             if let referenceProblem {
                 Text(referenceProblem)
@@ -357,17 +319,26 @@ struct QuestBoard: View {
         }
     }
 
-    private func submitReference(wholeStack: Bool) {
+    private func submitReference() {
         let text = reference.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !referenceBusy else { return }
-        guard let parsed = PRReference.parse(text) else {
-            referenceProblem = "Not a pull request: paste its github.com URL, or owner/repo#12."
+        let stack = StackReference.parse(text)
+        let pr = stack == nil ? PRReference.parse(text) : nil
+        guard stack != nil || pr != nil else {
+            referenceProblem = "Not a pull request or a stack: paste its github.com URL, or owner/repo#12."
             return
         }
         referenceProblem = nil
         referenceBusy = true
         Task {
-            let problem = await model.prepareQuest(reference: parsed, wholeStack: wholeStack)
+            let problem: String?
+            if let stack {
+                problem = await model.openStack(stack, for: .quests)
+            } else if let pr {
+                problem = await model.prepareQuest(reference: pr)
+            } else {
+                problem = nil
+            }
             referenceBusy = false
             referenceProblem = problem
             if problem == nil { reference = "" }
@@ -405,118 +376,6 @@ struct QuestBoard: View {
         }
     }
 
-    private func candidateRow(_ project: ProjectRecord, _ pr: GitHubService.PullRequest) -> some View {
-        HStack(spacing: DefaultTheme.space(10)) {
-            Text("#\(pr.number)")
-                .themeFont(size: 12, weight: .bold, design: .monospaced)
-                .foregroundStyle(DefaultTheme.accentInk)
-            VStack(alignment: .leading, spacing: DefaultTheme.space(2)) {
-                Text(pr.title)
-                    .themeFont(size: 12.5, weight: .medium)
-                    .foregroundStyle(DefaultTheme.primaryText)
-                    .lineLimit(1)
-                Text("\(project.name) · \(pr.author)")
-                    .themeFont(size: 11)
-                    .foregroundStyle(DefaultTheme.secondaryText)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 12)
-            Text("+\(pr.additions)")
-                .themeFont(size: 11, design: .monospaced)
-                .foregroundStyle(DefaultTheme.groupHeader)
-            Text("−\(pr.deletions)")
-                .themeFont(size: 11, design: .monospaced)
-                .foregroundStyle(DefaultTheme.danger)
-            if pr.isDraft { StatusTag("Draft", color: DefaultTheme.secondaryText, dot: false) }
-            let key = model.questKey(pr.number, project.id)
-            if model.questsQueued.contains(key) {
-                StatusTag("Queued", color: DefaultTheme.secondaryText)
-                HoverIconButton(systemImage: "xmark", help: "Take it out of the line") {
-                    model.dropQueuedQuest(key)
-                }
-            } else {
-                GhostButton("Prepare quest", systemImage: "sparkles") {
-                    model.prepareQuest(pr, in: project.id)
-                }
-            }
-        }
-        .padding(.horizontal, DefaultTheme.space(12))
-        .padding(.vertical, DefaultTheme.space(8))
-        .background(DefaultTheme.surface, in: RoundedRectangle(cornerRadius: DefaultTheme.radius(6)))
-        .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(6)).strokeBorder(DefaultTheme.line, lineWidth: 1))
-        .contentShape(Rectangle())
-        .contextMenu {
-            PRContextMenu(model: model, pr: pr, projectID: project.id, onOpenSession: onOpenSession)
-        }
-    }
-}
-
-/// A stack of PRs on the board: its layers bottom first, where each one's
-/// quest stands, and the two actions on the whole stack — its quests, two
-/// sessions at a time, and its reviews in the PRs tab.
-struct QuestStackCard: View {
-    let model: AppModel
-    let project: ProjectRecord
-    let stack: [GitHubService.PullRequest]
-
-    var body: some View {
-        QuestCard(padding: 12) {
-            HStack(spacing: DefaultTheme.space(8)) {
-                AppIcon("square.stack.3d.up", size: 13)
-                    .foregroundStyle(DefaultTheme.accentInk)
-                Text("\(project.name) · \(stack.count) stacked PRs")
-                    .themeFont(size: 12.5, weight: .semibold)
-                    .foregroundStyle(DefaultTheme.primaryText)
-                Spacer(minLength: 12)
-                GhostButton("Start reviews", systemImage: "eye") {
-                    model.startPRReviews(stack, in: project.id)
-                }
-                .help("A review session for every PR of the stack, in the PRs tab")
-                AccentButton("Prepare quests", systemImage: "sparkles") {
-                    model.prepareQuests(stack, in: project.id)
-                }
-                .help("Every PR's quest, bottom first — two sessions at a time")
-            }
-            VStack(alignment: .leading, spacing: DefaultTheme.space(4)) {
-                ForEach(Array(stack.enumerated()), id: \.element.number) { index, pr in
-                    layer(pr, depth: index)
-                }
-            }
-        }
-    }
-
-    private func layer(_ pr: GitHubService.PullRequest, depth: Int) -> some View {
-        let key = model.questKey(pr.number, project.id)
-        let record = model.quests[key]
-        return HStack(spacing: DefaultTheme.space(8)) {
-            Text(depth == 0 ? "↳ \(pr.baseBranch)" : "↳")
-                .themeFont(size: 11, design: .monospaced)
-                .foregroundStyle(DefaultTheme.mutedText)
-                .frame(width: depth == 0 ? nil : 14, alignment: .leading)
-            Text("#\(pr.number)")
-                .themeFont(size: 12, weight: .bold, design: .monospaced)
-                .foregroundStyle(DefaultTheme.accentInk)
-            Text(pr.title)
-                .themeFont(size: 12)
-                .foregroundStyle(DefaultTheme.primaryText)
-                .lineLimit(1)
-            Spacer(minLength: 8)
-            if let record {
-                StatusTag(QuestStyle.label(record.state), color: QuestStyle.color(record.state))
-            } else if model.questsQueued.contains(key) {
-                StatusTag("Queued", color: DefaultTheme.secondaryText)
-            }
-        }
-        .padding(.leading, DefaultTheme.space(CGFloat(min(depth, 6)) * 12))
-        .padding(.vertical, DefaultTheme.space(2))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if let record, !record.levels.isEmpty { model.openQuest = record.id }
-        }
-        .contextMenu {
-            PRContextMenu(model: model, pr: pr, projectID: project.id)
-        }
-    }
 }
 
 /// One quest of the board: its state, its points, what to do next.

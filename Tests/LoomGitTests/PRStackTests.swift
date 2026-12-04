@@ -42,3 +42,27 @@ struct PRStackTests {
         #expect(PRStack.stack(containing: 1, in: cycle)?.count == 2)
     }
 }
+
+// A stack named by its GitHub page, and the stack API's answer.
+@Suite("StackReference — a stack's URL; parseStack — its pull requests")
+struct StackReferenceTests {
+
+    @Test("a stack's page names its repository and number")
+    func parse() {
+        #expect(StackReference.parse("https://github.com/acme/api/stack/42")
+                == StackReference(repo: "acme/api", number: 42))
+        #expect(StackReference.parse("github.com/acme/api/stacks/7?x=1")
+                == StackReference(repo: "acme/api", number: 7))
+        #expect(StackReference.parse("acme/api/stack/3") == StackReference(repo: "acme/api", number: 3))
+        #expect(StackReference.parse("https://github.com/acme/api/pull/42") == nil)
+        #expect(StackReference.parse("https://example.com/acme/api/stack/42") == nil)
+        #expect(StackReference.parse("acme/api#12") == nil)
+    }
+
+    @Test("the open pull requests, bottom first")
+    func parseStack() throws {
+        let json = #"{"number": 42, "pull_requests": [{"number": 101, "state": "open"},"#
+            + #"{"number": 100, "state": "closed"}, {"number": 102, "state": "open"}]}"#
+        #expect(try GitHubService.parseStack(Data(json.utf8)) == [101, 102])
+    }
+}

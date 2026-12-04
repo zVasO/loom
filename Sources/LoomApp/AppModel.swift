@@ -1201,9 +1201,11 @@ public final class AppModel {
         /// clone is a project the PR does not just open, its review starts.
         public var startsReview = false
         /// A quest was asked for (the Quests tab's field): once the clone is
-        /// a project, the PR's quest — or its stack's — is prepared.
+        /// a project, the PR's quest is prepared.
         public var startsQuest = false
-        public var wholeStack = false
+        /// `number` is a stack's (its URL was pasted), not a PR's: its quests
+        /// or its reviews, as `startsQuest` / `startsReview` say.
+        public var isStack = false
     }
 
     /// One request to show a main tab: a new id each time, so the same tab

@@ -668,6 +668,25 @@ public struct GitHubService: Sendable {
         return try Self.parsePRList(wrapped).first
     }
 
+    /// The open pull requests of a stack (`GET /repos/{o}/{r}/stacks/{n}`),
+    /// bottom first — the order GitHub keeps them in.
+    public func stackPullRequests(_ number: Int, repo nameWithOwner: String,
+                                  in directory: URL = FileManager.default.temporaryDirectory) async throws -> [Int] {
+        let data = try await run(["api", "repos/\(nameWithOwner)/stacks/\(number)"], in: directory)
+        return try Self.parseStack(data)
+    }
+
+    /// The numbers of a stack's pull requests still open, in its order.
+    public static func parseStack(_ data: Data) throws -> [Int] {
+        let object = (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        let prs = object["pull_requests"] as? [[String: Any]] ?? []
+        return prs.compactMap { pr in
+            guard let number = pr["number"] as? Int else { return nil }
+            if let state = pr["state"] as? String, state.lowercased() != "open" { return nil }
+            return number
+        }
+    }
+
     // MARK: Catalog — the gh account's organizations and their repositories
 
     /// The login `gh` is authenticated as.

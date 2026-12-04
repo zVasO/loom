@@ -101,17 +101,15 @@ extension AppModel {
     }
 
     /// A quest asked for by a pasted URL (or `owner/repo#12`, or a number
-    /// in the selected project): the row is fetched, then prepared — or,
-    /// `wholeStack`, the quests of the stack it belongs to. A repository no
-    /// project clones asks to clone it first, as the PRs tab does.
-    /// Returns what went wrong, for the field to show; nil once started.
-    func prepareQuest(reference: PRReference, wholeStack: Bool = false) async -> String? {
+    /// in the selected project): the row is fetched, then prepared. A
+    /// repository no project clones asks to clone it first, as the PRs tab
+    /// does. Returns what went wrong, for the field to show; nil once started.
+    func prepareQuest(reference: PRReference) async -> String? {
         let projectID: ProjectID
         let repo: String?
         if let name = reference.repo {
             guard let project = await resolvedProject(forRepo: name) else {
-                pendingClone = PendingClone(repo: name, number: reference.number,
-                                            startsQuest: true, wholeStack: wholeStack)
+                pendingClone = PendingClone(repo: name, number: reference.number, startsQuest: true)
                 return nil
             }
             projectID = project.id
@@ -123,33 +121,78 @@ extension AppModel {
             projectID = selected
             repo = repoName(for: selected)
         }
-        return await prepareQuest(number: reference.number, in: projectID, repo: repo, wholeStack: wholeStack)
+        return await prepareQuest(number: reference.number, in: projectID, repo: repo)
     }
 
     /// The same once the project is known: the row from a loaded list, else
-    /// from GitHub; a stack needs the project's list, fetched if it is not.
-    func prepareQuest(number: Int, in projectID: ProjectID, repo: String?, wholeStack: Bool) async -> String? {
-        var row = knownPullRequest(number, in: projectID)
-        if row == nil {
-            do {
-                if let repo {
-                    row = try await GitHubService().pullRequest(number, repo: repo)
-                } else if let folder = projectRepo(projectID) {
-                    row = try await GitHubService().pullRequest(number, repo: nil, in: folder)
-                }
-            } catch {
-                return "Could not load PR #\(number): \(Self.ghErrorText(error))"
-            }
+    /// from GitHub.
+    func prepareQuest(number: Int, in projectID: ProjectID, repo: String?) async -> String? {
+        let row: GitHubService.PullRequest?
+        do {
+            row = try await pullRequestRow(number, in: projectID, repo: repo)
+        } catch {
+            return "Could not load PR #\(number): \(Self.ghErrorText(error))"
         }
         guard let pr = row else { return "Pull request #\(number) was not found." }
-        if wholeStack {
-            await ensurePRs(for: projectID)
-            if let stack = prStack(containing: number, in: projectID) {
-                prepareQuests(stack, in: projectID)
-                return nil
-            }
-        }
         openInQuests(pr, in: projectID)
+        return nil
+    }
+
+    /// A PR's row: the one the model holds, else asked of GitHub.
+    private func pullRequestRow(_ number: Int, in projectID: ProjectID,
+                                repo: String?) async throws -> GitHubService.PullRequest? {
+        if let known = knownPullRequest(number, in: projectID) { return known }
+        if let repo { return try await GitHubService().pullRequest(number, repo: repo) }
+        guard let folder = projectRepo(projectID) else { return nil }
+        return try await GitHubService().pullRequest(number, repo: nil, in: folder)
+    }
+
+    // MARK: - A stack by its URL
+
+    /// What a pasted stack URL is for: its quests, or its reviews.
+    enum StackIntent: Equatable {
+        case quests, reviews
+    }
+
+    /// A stack named by its GitHub page (`github.com/o/r/stack/42`): its open
+    /// PRs read from the stack API, bottom first, then their quests prepared
+    /// (two sessions at a time) or their reviews started. A repository no
+    /// project clones asks to clone it first. Returns what went wrong, for
+    /// the field to show; nil once started.
+    func openStack(_ reference: StackReference, for intent: StackIntent) async -> String? {
+        guard let project = await resolvedProject(forRepo: reference.repo) else {
+            pendingClone = PendingClone(repo: reference.repo, number: reference.number,
+                                        startsReview: intent == .reviews, startsQuest: intent == .quests,
+                                        isStack: true)
+            return nil
+        }
+        return await openStack(reference, in: project.id, for: intent)
+    }
+
+    func openStack(_ reference: StackReference, in projectID: ProjectID,
+                   for intent: StackIntent) async -> String? {
+        let service = GitHubService()
+        var prs: [GitHubService.PullRequest] = []
+        do {
+            let numbers = try await service.stackPullRequests(reference.number, repo: reference.repo)
+            guard !numbers.isEmpty else { return "Stack \(reference.number) has no open pull request." }
+            for number in numbers {
+                if let pr = try await pullRequestRow(number, in: projectID, repo: reference.repo) {
+                    prs.append(pr)
+                }
+            }
+        } catch {
+            return "Could not load stack \(reference.number): \(Self.ghErrorText(error))"
+        }
+        guard !prs.isEmpty else { return "Stack \(reference.number) has no open pull request." }
+        switch intent {
+        case .quests:
+            prepareQuests(prs, in: projectID)
+            openQuest = nil
+            mainTabRequest = .init(tab: .quests)
+        case .reviews:
+            startPRReviews(prs, in: projectID)
+        }
         return nil
     }
 }

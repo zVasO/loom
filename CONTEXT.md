@@ -111,11 +111,11 @@ Ce que le tableau de Browse liste, choisie dans son rail. Les portées de projet
 _Avoid_ : scope (terme du code), dossier
 
 **Stack de PR** :
-Des pull requests empilées d'un même projet : une PR dont la branche de base est la branche d'une autre PR ouverte est posée dessus. Le stack se lit du bas (la PR qui vise la branche par défaut) vers le haut. L'onglet Quêtes les liste ; d'un stack, on prépare les quêtes de toutes ses PR (deux sessions à la fois, les autres en file) ou on lance leurs revues dans l'onglet PRs. Le clic droit sur une PR d'un stack propose les mêmes actions.
+Des pull requests empilées d'un même projet : une PR dont la branche de base est la branche d'une autre PR ouverte est posée dessus. Le stack se lit du bas (la PR qui vise la branche par défaut) vers le haut. GitHub les numérote lui-même (stacked PRs, page `github.com/o/r/stack/42`, API `repos/{o}/{r}/stacks/{n}`) : coller l'URL d'un stack dans le champ de l'onglet Quêtes prépare les quêtes de toutes ses PR (deux sessions à la fois, les autres en file) ; dans la recherche de Browse ou « Review code », elle lance leurs revues. Sans URL, Loom devine le stack d'une PR d'après les branches des listes déjà chargées, et le clic droit sur une PR d'un stack propose les mêmes actions.
 _Avoid_ : pile (ancien nom de la carte workspace), chaîne
 
 **Actions d'une PR** :
-Le même menu au clic droit partout où une PR apparaît (tableau Browse, onglet de PR, liste d'un projet, tableau des quêtes) : préparer ou ouvrir sa quête, lancer ou rouvrir sa revue, l'ouvrir en Review, les actions de son stack, l'ouvrir sur GitHub, copier le lien. Une quête se lance aussi depuis l'URL d'une PR, collée dans le champ de l'onglet Quêtes ou par « Start a quest » dans la palette.
+Le même menu au clic droit partout où une PR apparaît (tableau Browse, onglet de PR, liste d'un projet, tableau des quêtes) : préparer ou ouvrir sa quête, lancer ou rouvrir sa revue, l'ouvrir en Review, les actions de son stack, l'ouvrir sur GitHub, copier le lien. Une quête se lance aussi depuis l'URL d'une PR ou d'un stack, collée dans le champ de l'onglet Quêtes ou par « Start a quest » dans la palette. L'onglet Quêtes ne liste pas les PR à relire et n'interroge pas GitHub pour elles : le relecteur vient avec son lien.
 
 ### États de session
 
