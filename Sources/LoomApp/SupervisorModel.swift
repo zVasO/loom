@@ -25,7 +25,7 @@ public struct SupervisorState: Codable, Equatable, Sendable {
         public var title: String
     }
 
-    /// The claude session that does the passes; kept from one pass to the next.
+    /// The visible session earlier versions ran the passes in: left out of the brief.
     public var sessionID: String?
     public var lastRunAt: Date?
     public var lastReportAt: Date?
@@ -40,6 +40,8 @@ public struct SupervisorState: Codable, Equatable, Sendable {
     public var closedFindings: [String: String]?
     /// Why the last pass did not end with a report.
     public var lastError: String?
+    /// What the last pass cost, as claude reported it.
+    public var lastCostUSD: Double?
     /// A pass is going on. Never stored as true: a relaunch ends it.
     public var isRunning = false
 
@@ -49,18 +51,15 @@ public struct SupervisorState: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case sessionID, lastRunAt, lastReportAt, findings, proposals, dismissed, applied, lastError, closedFindings
+        case sessionID, lastRunAt, lastReportAt, findings, proposals, dismissed, applied, lastError, closedFindings, lastCostUSD
     }
 }
 
 extension AppModel {
 
     static let supervisorSettingsKey = "loom.supervisor.settings"
-    /// The supervisor session's title and badge: how the person spots it.
-    static let supervisorTitle = "Supervisor"
-    static let supervisorBadge = "supervisor"
     /// How long one pass may run before Loom stops waiting on its report.
-    static let supervisorTimeout: Duration = .seconds(20 * 60)
+    static let supervisorTimeout: TimeInterval = 15 * 60
 
     /// Its working folder: the brief, the report, nothing else.
     var supervisorDirectory: URL { supportDirectory.appendingPathComponent("supervisor", isDirectory: true) }
@@ -130,6 +129,21 @@ extension AppModel {
         if on { applyAllSupervisorProposals(automatic: true) }
     }
 
+    /// Tools the background pass may use besides reading and gh, as typed in
+    /// Settings (comma or line separated).
+    public func setSupervisorExtraTools(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        supervisorSettings.extraAllowedTools = trimmed.isEmpty ? nil : trimmed
+        saveSupervisorSettings()
+    }
+
+    /// The model of the passes; empty: claude's default.
+    public func setSupervisorModel(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        supervisorSettings.model = trimmed.isEmpty ? nil : trimmed
+        saveSupervisorSettings()
+    }
+
     /// The prompt typed at each pass: the person's, else nil (the default).
     /// Stored only when it differs from the default, so an improved default
     /// reaches everyone who never edited it.
@@ -185,77 +199,53 @@ extension AppModel {
             supervisor.lastError = "Could not write the brief: \(error.localizedDescription)"
             return
         }
+        guard let claude = claudePath else {
+            supervisor.lastError = "claude was not found on this Mac."
+            return
+        }
         let prompt = SupervisorPrompt.render(template: supervisorSettings.promptTemplate,
                                              briefPath: briefURL.path, reportPath: reportURL.path,
                                              autoApply: supervisorSettings.autoApply)
-        let delivered = await deliverSupervisorPrompt(prompt)
-        guard case .sent(let sessionID) = delivered else {
-            if case .skipped(let reason) = delivered { supervisor.lastError = reason }
+        // In the background: `claude -p`, no window, no session in the
+        // sidebar. Nobody answers a permission prompt there, so what it may
+        // use is said up front: reading, its report, read-only gh, and the
+        // tools the person added in Settings (their tracker's MCP server).
+        let request = ClaudeOneShot.Request(
+            prompt: prompt,
+            model: supervisorSettings.trimmedModel,
+            tools: .inherited,
+            timeout: Self.supervisorTimeout,
+            workingDirectory: directory,
+            appendSystemPrompt: Self.supervisorSystemPrompt,
+            allowedTools: SupervisorSettings.baseAllowedTools + supervisorSettings.extraTools,
+            additionalDirectories: [ClaudeNativeSessions.defaultProjectsDirectory.path])
+        let result: ClaudeOneShot.Result
+        do {
+            result = try await Task.detached(priority: .utility) {
+                try await ClaudeOneShot.run(request, executable: claude)
+            }.value
+        } catch {
+            supervisor.lastError = "The supervisor did not finish its pass: \(error)"
             return
         }
-        let outcome = await awaitSessionReport(sessionID, file: reportURL, timeout: Self.supervisorTimeout,
-                                               handsOver: true,
-                                               parse: { text in SupervisorReport.parse(text, brief: brief) })
-        switch outcome {
-        case .report(let report):
-            applySupervisorReport(report)
-        case .needsYou:
-            supervisor.lastError = "The supervisor stopped on a permission prompt or a question: answer it in its session."
-        case .noReport, .timedOut:
-            supervisor.lastError = "The supervisor ended its turn without a report Loom could read."
-        case .ended:
-            supervisor.lastError = "The supervisor session closed before writing its report."
+        supervisor.lastCostUSD = result.costUSD
+        // The report file first; else the answer itself, when claude put it there.
+        let written = (try? String(contentsOf: reportURL, encoding: .utf8)).flatMap {
+            SupervisorReport.parse($0, brief: brief)
         }
+        guard let report = written ?? SupervisorReport.parse(result.text, brief: brief) else {
+            supervisor.lastError = "The supervisor ended its pass without a report Loom could read."
+                + (result.text.isEmpty ? "" : " It said: " + String(result.text.prefix(300)))
+            return
+        }
+        applySupervisorReport(report)
     }
 
-    enum SupervisorDelivery {
-        case sent(SessionID)
-        case skipped(String)
-    }
-
-    /// Types the prompt into the supervisor session: the live one when its
-    /// field is free, the closed one resumed, or a new one. Nothing is ever
-    /// typed over a permission prompt or into a turn still running.
-    private func deliverSupervisorPrompt(_ prompt: String) async -> SupervisorDelivery {
-        if let id = supervisorSessionID {
-            if let item = sessions.first(where: { $0.id == id }), !item.isDormant {
-                switch item.state {
-                case .idle:
-                    return await submitWhenReady(prompt, to: id) ? .sent(id)
-                        : .skipped("The supervisor session did not take the prompt.")
-                case .needsInput:
-                    guard await endedOnQuestion(id) else {
-                        return .skipped("The supervisor waits on a permission prompt: answer it in its session.")
-                    }
-                    return await submitWhenReady(prompt, to: id) ? .sent(id)
-                        : .skipped("The supervisor session did not take the prompt.")
-                case .working, .starting, .draft:
-                    return .skipped("The supervisor was still busy with its last pass.")
-                case .completed, .failed, .interrupted, .archived:
-                    break
-                }
-            } else if dormantSessions.contains(where: { $0.id == id }) {
-                await resumeDormant(id)
-                if sessions.contains(where: { $0.id == id }) {
-                    return await submitWhenReady(prompt, to: id, timeout: .seconds(180)) ? .sent(id)
-                        : .skipped("The supervisor session did not take the prompt.")
-                }
-            }
-        }
-        let instructions = """
-        You are Loom's session supervisor. You read; you never type into other sessions, post on \
-        tickets or pull requests, commit, or change files other than your report.
-        """
-        guard let id = await launchWorkflowSession(
-            directory: supervisorDirectory, projectID: nil, title: Self.supervisorTitle,
-            badges: [Self.supervisorBadge], prompt: prompt, instructions: instructions, untrusted: false)
-        else {
-            return .skipped(startupError ?? "The supervisor session could not start.")
-        }
-        supervisor.sessionID = id.rawValue.uuidString
-        saveSupervisorState()
-        return .sent(id)
-    }
+    static let supervisorSystemPrompt = """
+    You are Loom's session supervisor, running in the background: nobody reads your messages and \
+    nobody answers a permission prompt. You read; you never post on tickets or pull requests, commit, \
+    or change files other than your report.
+    """
 
     /// The brief: the sessions the sidebar shows (live and closed, not
     /// archived), the most recent first, each with the last lines of its

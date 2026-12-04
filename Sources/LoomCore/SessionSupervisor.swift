@@ -20,6 +20,32 @@ public struct SupervisorSettings: Codable, Equatable, Sendable {
     public var autoApply: Bool
     /// The person's prompt; nil for the default.
     public var promptTemplate: String?
+    /// Tools the background pass may use besides the base ones, comma or
+    /// line separated: the person's tracker's MCP server (`mcp__atlassian`).
+    public var extraAllowedTools: String?
+    /// The model of the passes; nil: claude's default.
+    public var model: String?
+
+    /// What a pass may use without a permission prompt nobody would answer:
+    /// reading, writing its report, read-only gh.
+    public static let baseAllowedTools = [
+        "Read", "Glob", "Grep", "Write",
+        "Bash(gh issue view:*)", "Bash(gh issue list:*)", "Bash(gh pr view:*)", "Bash(gh pr list:*)",
+        "Bash(gh pr checks:*)",
+    ]
+
+    /// `extraAllowedTools` as a list.
+    public var extraTools: [String] {
+        (extraAllowedTools ?? "")
+            .split(whereSeparator: { $0 == "," || $0.isNewline })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    public var trimmedModel: String? {
+        let text = model?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return text.isEmpty ? nil : text
+    }
 
     public static let intervalRange = 5...240
     public static let defaultInterval = 15
@@ -339,7 +365,7 @@ public enum SupervisorPrompt {
     public static let placeholders = ["{{brief}}", "{{report}}", "{{auto}}"]
 
     public static let defaultTemplate = """
-    You are the person's session supervisor in Loom. Every few minutes Loom asks you to go over their coding sessions. Read the brief at {{brief}}: their sessions (title, state, project, branch, badges, section, workspace, the last lines of each conversation, the conversation file for a closer look), the sidebar's sections, what you found last time, and the proposals they turned down.
+    You are the person's session supervisor in Loom, running in the background. Every few minutes Loom asks you to go over their coding sessions. Read the brief at {{brief}}: their sessions (title, state, project, branch, badges, section, workspace, the last lines of each conversation, the conversation file for a closer look), the sidebar's sections, what you found last time, and the proposals they turned down.
 
     For each session that is not archived:
     1. Work out where it stands. "needs_you": the person must answer a question, grant a permission or make a decision. "waiting_on_others": the work waits on someone else — a product owner's answer on a ticket, a code review, a CI run. "unblocked": it was waiting on someone else and the answer has come. "on_track": it is working, or nothing is owed. "done": its work is over (merged, shipped, dropped).
@@ -352,7 +378,7 @@ public enum SupervisorPrompt {
 
     {"findings": [{"sessionId": "…", "status": "needs_you" | "waiting_on_others" | "unblocked" | "on_track" | "done", "waitingOn": "PO", "reference": "DP-123", "summary": "One or two sentences, in the language the person uses in their sessions."}], "proposals": [{"kind": "rename", "sessionId": "…", "title": "…", "reason": "…"}, {"kind": "file", "sessionId": "…", "section": "…", "reason": "…"}]}
 
-    Then end your turn with a two-line recap.
+    Then end with a two-line recap.
     """
 
     /// The template (the person's, or the default) with the paths filled in.
