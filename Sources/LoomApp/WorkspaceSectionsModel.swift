@@ -48,6 +48,60 @@ extension AppModel {
         if workspaceSections != before { saveWorkspaceSections() }
     }
 
+    // MARK: - Moving a session between workspaces
+
+    /// Terminals (live or remembered) or browsers of its own: they live in
+    /// its card, which a session moved into another workspace no longer has.
+    func hasOwnTabs(_ id: SessionID) -> Bool {
+        sessions.contains { $0.parentID == id } || dormantShells.contains { $0.parentID == id }
+            || browserPanes.contains { $0.parentID == id }
+    }
+
+    /// Moves a claude session into the workspace `target` shows in: out of
+    /// its own workspace's card, a row of that one. A lone workspace moves
+    /// too (its filing goes: it shows where its new workspace shows). It
+    /// keeps its folder and branch.
+    func moveSession(_ id: SessionID, intoWorkspace target: SessionID) throws {
+        let wasWorkspace = workspaceMembership.parent(of: id) == nil
+        guard try workspaceMembership.move(id, into: target, hasTabs: hasOwnTabs(id)) else { return }
+        saveWorkspaceMembers()
+        if wasWorkspace {
+            gitTabs.remove(id)
+            let before = workspaceSections
+            workspaceSections.file(id, in: nil, automatic: nil)
+            if workspaceSections != before { saveWorkspaceSections() }
+        }
+    }
+
+    /// Takes a claude session out of its workspace: a workspace of its own,
+    /// its card filed in `sectionID` (nil: with its project). For a session
+    /// that is already a workspace, only the filing changes.
+    func detachSession(_ id: SessionID, fileIn sectionID: String?) {
+        if workspaceMembership.detach(id) { saveWorkspaceMembers() }
+        fileWorkspace(id, in: sectionID)
+    }
+
+    /// A workspace a session can be moved into, for the "Move to" menus.
+    struct WorkspaceChoice: Identifiable, Equatable {
+        let id: SessionID
+        let title: String
+        let projectName: String?
+    }
+
+    /// Every workspace listed in the sidebar but the one `id` shows in (and
+    /// `id` itself), by project then title.
+    func workspaceChoices(for id: SessionID) -> [WorkspaceChoice] {
+        let current = workspaceRoot(of: id)
+        let live = sessions.filter { !$0.isShell }.map { ($0.id, $0.title, $0.projectID) }
+        let asleep = dormantSessions.map { ($0.id, $0.title, $0.projectID) }
+        var seen = Set<SessionID>()
+        return (live + asleep)
+            .filter { workspaceMembership.parent(of: $0.0) == nil && $0.0 != current && $0.0 != id }
+            .filter { seen.insert($0.0).inserted }
+            .map { WorkspaceChoice(id: $0.0, title: $0.1, projectName: project($0.2)?.name) }
+            .sorted { ($0.projectName ?? "\u{10FFFF}", $0.title.lowercased()) < ($1.projectName ?? "\u{10FFFF}", $1.title.lowercased()) }
+    }
+
     @discardableResult
     func createWorkspaceSection(named name: String) throws -> WorkspaceSection {
         let section = try workspaceSections.create(name: name)

@@ -19,10 +19,13 @@ public struct APISession: Codable, Equatable, Sendable {
     /// The sidebar section its workspace shows in (`code-review` or one of
     /// the user's); absent when it sits with its project.
     public var section: String?
+    /// The workspace whose card shows it as a row (that workspace's root
+    /// session id); absent when it is a workspace of its own.
+    public var workspace: String?
 
     public init(id: String, title: String, state: String, projectID: String? = nil,
                 branch: String? = nil, worktreePath: String? = nil, badges: [String],
-                createdAt: String, section: String? = nil) {
+                createdAt: String, section: String? = nil, workspace: String? = nil) {
         self.id = id
         self.title = title
         self.state = state
@@ -32,6 +35,7 @@ public struct APISession: Codable, Equatable, Sendable {
         self.badges = badges
         self.createdAt = createdAt
         self.section = section
+        self.workspace = workspace
     }
 }
 
@@ -167,6 +171,28 @@ public struct APISetSectionParams: Codable, Equatable, Sendable {
     public init(sessionId: String? = nil, section: String? = nil) {
         self.sessionId = sessionId
         self.section = section
+    }
+}
+
+/// `session.setWorkspace`: moves the claude session into another workspace
+/// (`workspace`: the id of any session shown in it), or out of its own —
+/// a workspace of its own (`workspace` omitted, `none` or `new`), its card
+/// filed in `section` (an id or a name; omitted: with its project).
+public struct APISetWorkspaceParams: Codable, Equatable, Sendable {
+    public var sessionId: String?
+    public var workspace: String?
+    public var section: String?
+    public init(sessionId: String? = nil, workspace: String? = nil, section: String? = nil) {
+        self.sessionId = sessionId
+        self.workspace = workspace
+        self.section = section
+    }
+
+    /// "none", "new" or empty: out of its workspace, a workspace of its own.
+    public static func meansOwnWorkspace(_ ref: String?) -> Bool {
+        guard let ref else { return true }
+        let text = ref.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return text.isEmpty || text == "none" || text == "new"
     }
 }
 

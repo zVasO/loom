@@ -125,6 +125,18 @@ public enum APIToolCatalog {
                                  "section": string("Section id or name; `project` (or omitted) = back with its project.")]),
             cliUsage: "loom section set <section|project>", preapprovable: true),
         APIToolSpec(
+            method: .sessionSetWorkspace, name: "loom_session_set_workspace",
+            description: "Moves a claude session into another workspace's card (`workspace`: the id of any "
+                + "session shown in it, from loom_sessions_list), or out of its own: a workspace of its own "
+                + "(`workspace` omitted or `none`), its card filed in `section` (an id or a name from "
+                + "loom_section_list; omitted: with its project). Display only: the session keeps its folder, "
+                + "branch and conversation; nothing runs or stops. A workspace that holds other claude "
+                + "sessions, terminals or browsers cannot be moved into another one.",
+            inputSchema: object(["sessionId": sessionIdProperty,
+                                 "workspace": string("Session id of the target workspace; `none` (or omitted) = a workspace of its own."),
+                                 "section": string("Only with a workspace of its own: section id or name; omitted = with its project.")]),
+            cliUsage: "loom session move <workspace|none> [--section <section>]", preapprovable: true),
+        APIToolSpec(
             method: .sectionCreate, name: "loom_section_create",
             description: "Adds a section to the Workspaces sidebar, empty, after the person's other sections. "
                 + "Fails with `conflict` when the name exists. Prefer an existing section.",
@@ -521,7 +533,8 @@ public enum APIToolCatalog {
     session's state, start or stop sessions, or touch other sessions with your \
     own token. Prefer badges from the catalog over creating new ones. The person \
     files workspaces in sidebar sections (Code review and their own): when they ask, \
-    file yours with loom_session_set_section.
+    file yours with loom_session_set_section, or move your session into another \
+    workspace (or out of its own) with loom_session_set_workspace.
     """
 
     static func browserInstructions(engine: APIBrowserEngine) -> String {
