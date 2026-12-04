@@ -110,6 +110,13 @@ _Avoid_ : détail, vue PR
 Ce que le tableau de Browse liste, choisie dans son rail. Les portées de projets passent par le filtre de PR ; « en attente de moi » et la recherche sont des requêtes GitHub à part.
 _Avoid_ : scope (terme du code), dossier
 
+**Stack de PR** :
+Des pull requests empilées d'un même projet : une PR dont la branche de base est la branche d'une autre PR ouverte est posée dessus. Le stack se lit du bas (la PR qui vise la branche par défaut) vers le haut. L'onglet Quêtes les liste ; d'un stack, on prépare les quêtes de toutes ses PR (deux sessions à la fois, les autres en file) ou on lance leurs revues dans l'onglet PRs. Le clic droit sur une PR d'un stack propose les mêmes actions.
+_Avoid_ : pile (ancien nom de la carte workspace), chaîne
+
+**Actions d'une PR** :
+Le même menu au clic droit partout où une PR apparaît (tableau Browse, onglet de PR, liste d'un projet, tableau des quêtes) : préparer ou ouvrir sa quête, lancer ou rouvrir sa revue, l'ouvrir en Review, les actions de son stack, l'ouvrir sur GitHub, copier le lien. Une quête se lance aussi depuis l'URL d'une PR, collée dans le champ de l'onglet Quêtes ou par « Start a quest » dans la palette.
+
 ### États de session
 
 **working** :

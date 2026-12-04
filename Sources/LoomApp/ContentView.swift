@@ -221,6 +221,12 @@ struct ContentView: View {
             // that change the screen under it (⌘G, ⌘,) close it themselves.
         }
         .onChange(of: model.workflows.revealRequest) { tab = .workflows }
+        // A right-click action or a quest asked for elsewhere: its tab shows.
+        .onChange(of: model.mainTabRequest) {
+            guard let request = model.mainTabRequest else { return }
+            model.mainTabRequest = nil
+            tab = request.tab
+        }
         // Every such request is about a schedule: Settings opens on them.
         .onChange(of: model.workflows.settingsRequest) {
             settingsFocus = .scheduledReviews
@@ -545,6 +551,12 @@ struct ContentView: View {
                                      shortcut: "⌘⇧\(keyReview.uppercased())",
                                      prompt: reviewPrompt,
                                      run: {}))
+        actions.append(PaletteAction(id: "act.quest", icon: "safari",
+                                     title: "Start a quest",
+                                     subtitle: "Prepare a review quest from a pull request's URL",
+                                     section: "Actions",
+                                     prompt: questPrompt,
+                                     run: {}))
         actions.append(PaletteAction(id: "act.newSession", icon: "plus",
                                      title: "New claude session",
                                      subtitle: focusedWorkspace.map { "In the workspace \($0.title)" }
@@ -747,6 +759,34 @@ struct ContentView: View {
                 tab = .prs
                 paletteShown = false
                 model.startPRReview(reference: reference)
+                return nil
+            })
+    }
+
+    /// "Start a quest": the same question as "Review code", answered in
+    /// the Quests tab — the PR's quest is prepared, or opened when it has one.
+    private var questPrompt: PalettePrompt {
+        PalettePrompt(
+            title: "Pull request URL — or owner/repo#12",
+            hint: "Return prepares its quest. The Quests tab opens on it.",
+            prefill: {
+                guard let copied = NSPasteboard.general.string(forType: .string),
+                      copied.utf8.count < 2_000 else { return nil }
+                let text = copied.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard text.contains("github.com/"), PRReference.parse(text) != nil else { return nil }
+                return text
+            },
+            submit: { text in
+                guard let reference = PRReference.parse(text) else {
+                    return "Not a pull request: paste its github.com URL, or owner/repo#12."
+                }
+                tab = .quests
+                paletteShown = false
+                Task {
+                    if let problem = await model.prepareQuest(reference: reference) {
+                        model.startupError = problem
+                    }
+                }
                 return nil
             })
     }
@@ -1395,6 +1435,9 @@ struct ProjectsView: View {
                 ForEach(prs) { pr in
                     PRRow(pr: pr) {
                         onOpenPR(project.id, pr)
+                    }
+                    .contextMenu {
+                        PRContextMenu(model: model, pr: pr, projectID: project.id)
                     }
                 }
             }

@@ -84,31 +84,8 @@ struct GlobalPRsView: View {
             }
             .onAppear { consumePendingPR() }
             .onChange(of: model.pendingPR) { consumePendingPR() }
-            .confirmationDialog(
-                "Clone \(model.pendingClone?.repo ?? "") and add it as a project?",
-                isPresented: Binding(get: { model.pendingClone != nil },
-                                     set: { if !$0 { model.pendingClone = nil } }),
-                titleVisibility: .visible
-            ) {
-                Button(Self.cloneTitle(model.pendingClone)) {
-                    // Read now: dismissing the dialog clears pendingClone before
-                    // the task below gets to run.
-                    let pending = model.pendingClone
-                    Task { await model.confirmClone(pending) }
-                }
-                Button("Cancel", role: .cancel) { model.pendingClone = nil }
-            } message: {
-                Text(model.cloneDirectory.map { "The clone lands in \($0.path)." }
-                     ?? "You will be asked where clones should land.")
-            }
+            .modifier(PendingCloneDialog(model: model))
         }
-    }
-
-    /// What confirming the clone goes on to do, in the button's words: a
-    /// review asked for by reference carries on into that review.
-    private static func cloneTitle(_ pending: AppModel.PendingClone?) -> String {
-        guard let pending, pending.number != nil else { return "Clone" }
-        return pending.startsReview ? "Clone and start the review" : "Clone and open the PR"
     }
 
     /// A PR clicked in the project tab or opened by a pasted URL lands here:
@@ -776,5 +753,41 @@ private struct ReviewSessionTab: View {
         .help(reviewSessionTitle(id, in: model))
         .onHover { hovered = $0 }
         .animation(.hover, value: hovered)
+    }
+}
+
+/// The clone a PR from a repository outside the projects waits on: asked
+/// once, wherever it was asked for (the PRs tab, the Quests tab), then the
+/// PR opens, its review starts or its quest is prepared.
+struct PendingCloneDialog: ViewModifier {
+    let model: AppModel
+
+    func body(content: Content) -> some View {
+        content
+            .confirmationDialog(
+                "Clone \(model.pendingClone?.repo ?? "") and add it as a project?",
+                isPresented: Binding(get: { model.pendingClone != nil },
+                                     set: { if !$0 { model.pendingClone = nil } }),
+                titleVisibility: .visible
+            ) {
+                Button(Self.cloneTitle(model.pendingClone)) {
+                    // Read now: dismissing the dialog clears pendingClone before
+                    // the task below gets to run.
+                    let pending = model.pendingClone
+                    Task { await model.confirmClone(pending) }
+                }
+                Button("Cancel", role: .cancel) { model.pendingClone = nil }
+            } message: {
+                Text(model.cloneDirectory.map { "The clone lands in \($0.path)." }
+                     ?? "You will be asked where clones should land.")
+            }
+    }
+
+    /// What confirming the clone goes on to do, in the button's words: a
+    /// review or a quest asked for by reference carries on into it.
+    static func cloneTitle(_ pending: AppModel.PendingClone?) -> String {
+        guard let pending, pending.number != nil else { return "Clone" }
+        if pending.startsQuest { return pending.wholeStack ? "Clone and prepare the stack's quests" : "Clone and prepare the quest" }
+        return pending.startsReview ? "Clone and start the review" : "Clone and open the PR"
     }
 }

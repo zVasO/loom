@@ -433,6 +433,44 @@ struct PRBrowserView: View {
                        ? "Open the review session" : "Start a review session") {
                     model.startPRReview(pr, in: projectID)
                 }
+                Button(model.quest(for: pr.number, in: projectID) == nil ? "Prepare its quest" : "Open in Quests") {
+                    model.openInQuests(pr, in: projectID)
+                }
+                if let stack = model.prStack(containing: pr.number, in: projectID) {
+                    PRStackMenu(model: model, stack: stack, projectID: projectID)
+                }
+            } else if picked.count == 1, let row = picked.first, !row.repo.isEmpty {
+                // A search hit no project clones yet: the reference is enough.
+                Button("Start a review session") {
+                    model.startPRReview(reference: PRReference(repo: row.repo, number: row.number))
+                }
+                Button("Prepare its quest") {
+                    let reference = PRReference(repo: row.repo, number: row.number)
+                    Task {
+                        if let problem = await model.prepareQuest(reference: reference) {
+                            model.startupError = problem
+                        }
+                    }
+                }
+            }
+            if picked.count > 1 {
+                let full: [(GitHubService.PullRequest, ProjectID)] = picked.compactMap {
+                    row -> (GitHubService.PullRequest, ProjectID)? in
+                    guard let pr = row.pr, let projectID = row.projectID else { return nil }
+                    return (pr, projectID)
+                }
+                if !full.isEmpty {
+                    Button("Start \(full.count) review sessions") {
+                        for (pr, projectID) in full { model.startPRReview(pr, in: projectID) }
+                    }
+                    Button("Prepare \(full.count) quests") {
+                        for projectID in Set(full.map { $0.1 }) {
+                            model.prepareQuests(full.filter { $0.1 == projectID }.map { $0.0 }, in: projectID)
+                        }
+                        model.openQuest = nil
+                        model.mainTabRequest = .init(tab: .quests)
+                    }
+                }
             }
             Divider()
             Button(picked.count == 1 ? "Open on GitHub" : "Open \(picked.count) on GitHub") {

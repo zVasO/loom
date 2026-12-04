@@ -193,9 +193,7 @@ struct PRTabButton: View {
             Button("Close", action: onClose)
             Button("Close others", action: onCloseOthers)
             Divider()
-            Button("Open on GitHub") {
-                if let url = URL(string: tab.pr.url) { NSWorkspace.shared.open(url) }
-            }
+            PRContextMenu(model: model, pr: tab.pr, projectID: tab.projectID, showsOpenInReview: false)
         }
     }
 }
