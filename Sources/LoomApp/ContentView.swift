@@ -146,55 +146,76 @@ struct ContentView: View {
     /// The Sessions sidebar as one line per session (shared with SessionsView).
     @AppStorage("loom.sessions.compact") private var compactSessions = false
 
+    // The body is built in stages: as one modifier chain it grew past what
+    // the type checker solves in reasonable time.
     var body: some View {
+        withLaunchHooks
+            .sheet(isPresented: $usageShown) { UsageSheet(model: model) { usageShown = false } }
+            .sheet(isPresented: $activityShown) { ActivitySheet(scope: .everywhere) { activityShown = false } }
+            .alert("Incomplete startup", isPresented: .constant(model.startupError != nil)) {
+                Button("OK") { model.clearError() }
+            } message: {
+                Text(model.startupError ?? "")
+            }
+    }
+
+    private var mainStack: some View {
         VStack(spacing: 0) {
             navbar
             Divider().overlay(DefaultTheme.cardBorder)
-            switch tab {
-            case .projects: ProjectsView(model: model, onOpenSessions: { project in
-                model.selectedProject = project
-                tab = .sessions
-            }, onNewSession: { project, placement in
-                createSession(in: project, placement: placement)
-            }, onOpenSession: { id in
-                selected = .session(id)
-                tab = .sessions
-            }, onOpenPR: { projectID, pr in
-                model.pendingPR = .init(projectID: projectID, pr: pr)
-                tab = .prs
-            })
-            case .overview: MissionControlView(model: model, onOpen: { id in
-                selected = .session(id)
-                tab = .sessions
-            })
-            case .prs: GlobalPRsView(model: model, onOpenSession: { id in
-                selected = .session(id)
-                tab = .sessions
-            })
-            case .quests: QuestsView(model: model, onOpenSession: { id in
-                selected = .session(id)
-                tab = .sessions
-            })
-            case .workflows: WorkflowsView(model: model, onOpenSession: { id in
-                selected = .session(id)
-                tab = .sessions
-            })
-            case .settings: SettingsPage(model: model, focus: $settingsFocus)
-            case .extensions: ExtensionsView(model: model, onOpenSettings: {
-                tabBeforeSettings = .extensions
-                tab = .settings
-            })
-            case .sessions: SessionsView(model: model, selected: $selected,
-                                         onVisit: { url, title in model.recordVisit(url: url, title: title) },
-                                         onNewSession: { project in
-                                             createSession(in: project)
-                                         },
-                                         onShowProject: { project in
-                                             if let project { model.selectedProject = project }
-                                             tab = .projects
-                                         })
-            }
+            tabContent
         }
+    }
+
+    @ViewBuilder private var tabContent: some View {
+        switch tab {
+        case .projects: ProjectsView(model: model, onOpenSessions: { project in
+            model.selectedProject = project
+            tab = .sessions
+        }, onNewSession: { project, placement in
+            createSession(in: project, placement: placement)
+        }, onOpenSession: { id in
+            selected = .session(id)
+            tab = .sessions
+        }, onOpenPR: { projectID, pr in
+            model.pendingPR = .init(projectID: projectID, pr: pr)
+            tab = .prs
+        })
+        case .overview: MissionControlView(model: model, onOpen: { id in
+            selected = .session(id)
+            tab = .sessions
+        })
+        case .prs: GlobalPRsView(model: model, onOpenSession: { id in
+            selected = .session(id)
+            tab = .sessions
+        })
+        case .quests: QuestsView(model: model, onOpenSession: { id in
+            selected = .session(id)
+            tab = .sessions
+        })
+        case .workflows: WorkflowsView(model: model, onOpenSession: { id in
+            selected = .session(id)
+            tab = .sessions
+        })
+        case .settings: SettingsPage(model: model, focus: $settingsFocus)
+        case .extensions: ExtensionsView(model: model, onOpenSettings: {
+            tabBeforeSettings = .extensions
+            tab = .settings
+        })
+        case .sessions: SessionsView(model: model, selected: $selected,
+                                     onVisit: { url, title in model.recordVisit(url: url, title: title) },
+                                     onNewSession: { project in
+                                         createSession(in: project)
+                                     },
+                                     onShowProject: { project in
+                                         if let project { model.selectedProject = project }
+                                         tab = .projects
+                                     })
+        }
+    }
+
+    private var themedStack: some View {
+        mainStack
         .background(DefaultTheme.background)
         .preferredColorScheme(DefaultTheme.colorScheme)
         .font(DefaultTheme.bodyFont)
@@ -213,13 +234,18 @@ struct ContentView: View {
         }
         .onChange(of: tab) {
             applyTheme()
-            model.extensions.isTabVisible = tab == .extensions
+            let extensionsShown: Bool = tab == .extensions
+            model.extensions.isTabVisible = extensionsShown
             // The palette is not closed from here: a tab also changes on
             // its own — a session launched a moment ago lands in Sessions —
             // and closing it then took the field away mid-typing, the rest
             // of the keystrokes going to the new terminal. The shortcuts
             // that change the screen under it (⌘G, ⌘,) close it themselves.
         }
+    }
+
+    private var withRequests: some View {
+        themedStack
         .onChange(of: model.workflows.revealRequest) { tab = .workflows }
         // A right-click action or a quest asked for elsewhere: its tab shows.
         .onChange(of: model.mainTabRequest) {
@@ -254,66 +280,11 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .loomThemeChanged)) { _ in
             applyTheme()
         }
-        .task {
-            // The app under each theme of a plan, a picture per screen
-            // (ThemeTour): what a whole imported theme does to the display.
-            if ProcessInfo.processInfo.environment["LOOM_AUTOTEST"] == "themes" {
-                let tour = ThemeTour(model: model, driver: ThemeTour.Driver(
-                    show: { tab = $0 },
-                    select: { selected = $0 },
-                    focusSettings: { settingsFocus = $0 },
-                    present: { overlay in
-                        paletteShown = overlay == .palette
-                        usageShown = overlay == .usage
-                        activityShown = overlay == .activity
-                        newSessionSheetShown = overlay == .newSession
-                    }))
-                exit(await tour.run() ? 0 : 1)
-            }
-            // The agent's browser against a real engine (ADR-0014, ADR-0016):
-            // LOOM_AUTOTEST_ENGINE=webkit|chromium (WebKit when unsaid; Chromium
-            // from LOOM_CHROMIUM, else the one Loom finds). A report in
-            // /tmp/loom-agent-browser-report.json, the exit code says it all.
-            if ProcessInfo.processInfo.environment["LOOM_AUTOTEST"] == "agent-browser" {
-                let fixtures = ProcessInfo.processInfo.environment["LOOM_AUTOTEST_FIXTURES"]
-                    .map { URL(fileURLWithPath: $0) }
-                    ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-                        .appendingPathComponent("Tests/AgentBrowserJS/fixtures")
-                let passed = await model.runAgentBrowserSelfTest(fixturesDirectory: fixtures,
-                                                                 reportPath: "/tmp/loom-agent-browser-report.json")
-                exit(passed ? 0 : 1)
-            }
-            // Autonomous repro (diagnostics): LOOM_AUTOTEST=1 simulates the
-            // "+" click two seconds after launch — same code path.
-            guard ProcessInfo.processInfo.environment["LOOM_AUTOTEST"] == "1" else { return }
-            try? await Task.sleep(for: .seconds(1))
-            NSApp.windows.first?.setFrame(NSRect(x: 40, y: 40, width: 1500, height: 950),
-                                          display: true)
-            try? await Task.sleep(for: .seconds(1))
-            createSession(in: model.projects.first?.id)
-            // Keystrokes go through the REAL path (window → first responder →
-            // PTY): the dump must show "salut" in the agent's input field.
-            try? await Task.sleep(for: .seconds(8))
-            if let win = NSApp.windows.first {
-                let touches: [(String, UInt16)] = [("s", 1), ("a", 0), ("l", 37), ("u", 32), ("t", 17)]
-                for (char, code) in touches {
-                    let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
-                                                 timestamp: ProcessInfo.processInfo.systemUptime,
-                                                 windowNumber: win.windowNumber, context: nil,
-                                                 characters: char, charactersIgnoringModifiers: char,
-                                                 isARepeat: false, keyCode: code)
-                    if let event { win.sendEvent(event) }
-                }
-            }
-            try? await Task.sleep(for: .seconds(3))
-            if case .session(let id) = selected, let s = await model.surface(for: id) {
-                let text = s.screen.lines
-                    .map { String($0.cells.map(\.character)) }
-                    .joined(separator: "\n")
-                try? text.write(toFile: "/tmp/loom-screen-dump.txt",
-                                atomically: true, encoding: .utf8)
-            }
-        }
+    }
+
+    private var withLaunchHooks: some View {
+        withRequests
+        .task { await runAutotests() }
         .onReceive(NotificationCenter.default.publisher(for: .loomNewSession)) { _ in
             newClaudeSession()
         }
@@ -325,12 +296,66 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: .loomFrameRateChanged)) { _ in
             model.applyFrameRate()
         }
-        .sheet(isPresented: $usageShown) { UsageSheet(model: model) { usageShown = false } }
-        .sheet(isPresented: $activityShown) { ActivitySheet(scope: .everywhere) { activityShown = false } }
-        .alert("Incomplete startup", isPresented: .constant(model.startupError != nil)) {
-            Button("OK") { model.clearError() }
-        } message: {
-            Text(model.startupError ?? "")
+    }
+
+    private func runAutotests() async {
+        // The app under each theme of a plan, a picture per screen
+        // (ThemeTour): what a whole imported theme does to the display.
+        if ProcessInfo.processInfo.environment["LOOM_AUTOTEST"] == "themes" {
+            let tour = ThemeTour(model: model, driver: ThemeTour.Driver(
+                show: { tab = $0 },
+                select: { selected = $0 },
+                focusSettings: { settingsFocus = $0 },
+                present: { overlay in
+                    paletteShown = overlay == .palette
+                    usageShown = overlay == .usage
+                    activityShown = overlay == .activity
+                    newSessionSheetShown = overlay == .newSession
+                }))
+            exit(await tour.run() ? 0 : 1)
+        }
+        // The agent's browser against a real engine (ADR-0014, ADR-0016):
+        // LOOM_AUTOTEST_ENGINE=webkit|chromium (WebKit when unsaid; Chromium
+        // from LOOM_CHROMIUM, else the one Loom finds). A report in
+        // /tmp/loom-agent-browser-report.json, the exit code says it all.
+        if ProcessInfo.processInfo.environment["LOOM_AUTOTEST"] == "agent-browser" {
+            let fixtures = ProcessInfo.processInfo.environment["LOOM_AUTOTEST_FIXTURES"]
+                .map { URL(fileURLWithPath: $0) }
+                ?? URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+                    .appendingPathComponent("Tests/AgentBrowserJS/fixtures")
+            let passed = await model.runAgentBrowserSelfTest(fixturesDirectory: fixtures,
+                                                             reportPath: "/tmp/loom-agent-browser-report.json")
+            exit(passed ? 0 : 1)
+        }
+        // Autonomous repro (diagnostics): LOOM_AUTOTEST=1 simulates the
+        // "+" click two seconds after launch — same code path.
+        guard ProcessInfo.processInfo.environment["LOOM_AUTOTEST"] == "1" else { return }
+        try? await Task.sleep(for: .seconds(1))
+        NSApp.windows.first?.setFrame(NSRect(x: 40, y: 40, width: 1500, height: 950),
+                                      display: true)
+        try? await Task.sleep(for: .seconds(1))
+        createSession(in: model.projects.first?.id)
+        // Keystrokes go through the REAL path (window → first responder →
+        // PTY): the dump must show "salut" in the agent's input field.
+        try? await Task.sleep(for: .seconds(8))
+        if let win = NSApp.windows.first {
+            let touches: [(String, UInt16)] = [("s", 1), ("a", 0), ("l", 37), ("u", 32), ("t", 17)]
+            for (char, code) in touches {
+                let event = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+                                             timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: win.windowNumber, context: nil,
+                                             characters: char, charactersIgnoringModifiers: char,
+                                             isARepeat: false, keyCode: code)
+                if let event { win.sendEvent(event) }
+            }
+        }
+        try? await Task.sleep(for: .seconds(3))
+        if case .session(let id) = selected, let s = await model.surface(for: id) {
+            let text = s.screen.lines
+                .map { String($0.cells.map(\.character)) }
+                .joined(separator: "\n")
+            try? text.write(toFile: "/tmp/loom-screen-dump.txt",
+                            atomically: true, encoding: .utf8)
         }
     }
 
