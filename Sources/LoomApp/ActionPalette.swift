@@ -17,6 +17,9 @@ struct PaletteAction: Identifiable {
     /// Set when the action needs one line of text before it can run: Return
     /// turns the palette into that prompt, and `run` is never called.
     var prompt: PalettePrompt?
+    /// Set when Return narrows the palette to one section instead of
+    /// running anything ("Change theme…" → the themes): `run` is never called.
+    var scope: PaletteScope?
     let run: () -> Void
 }
 
@@ -42,6 +45,18 @@ struct PalettePrompt {
     let submit: (String) -> String?
 }
 
+/// A section an action narrows the palette to: the list becomes that
+/// section's rows alone — all of them before anything is typed — the field
+/// searches among them, and Esc goes back to the whole palette.
+struct PaletteScope {
+    /// The section shown, as the actions name it ("Theme").
+    let section: String
+    /// Shown in the field, in place of the search placeholder.
+    let placeholder: String
+    /// The row selected on entering (the theme in use), if any.
+    var selects: String?
+}
+
 /// `run` and the prompt's closures cannot be compared; the fields a row
 /// shows, the ranking reads and a prompt displays are what decides whether
 /// the list must be rebuilt.
@@ -49,7 +64,9 @@ extension PaletteAction: Equatable {
     static func == (lhs: Self, rhs: Self) -> Bool {
         guard lhs.id == rhs.id, lhs.icon == rhs.icon, lhs.title == rhs.title,
               lhs.subtitle == rhs.subtitle, lhs.section == rhs.section,
-              lhs.shortcut == rhs.shortcut else { return false }
+              lhs.shortcut == rhs.shortcut,
+              lhs.scope?.section == rhs.scope?.section,
+              lhs.scope?.selects == rhs.scope?.selects else { return false }
         return lhs.prompt?.title == rhs.prompt?.title && lhs.prompt?.hint == rhs.prompt?.hint
     }
 }
@@ -288,6 +305,8 @@ struct ActionPaletteView: View {
     @State private var keys: [[Character]] = []
     /// The action whose prompt is up, if any.
     @State private var asking: PaletteAction?
+    /// The action whose section the list is narrowed to, if any.
+    @State private var narrowed: PaletteAction?
     @State private var promptError: String?
     /// Where the pointer was when the list last changed or scrolled (see `hover`).
     @State private var restingPointer = CGPoint.zero
@@ -326,6 +345,13 @@ struct ActionPaletteView: View {
                 Divider().overlay(DefaultTheme.cardBorder)
                 footer
             }
+            // Narrowed on the theme in use: brought into view, wherever
+            // it sits in the list.
+            .onChange(of: narrowed?.id) {
+                guard narrowed != nil, selection < listing.rows.count else { return }
+                let id = listing.rows[selection].id
+                DispatchQueue.main.async { proxy.scrollTo(id, anchor: .center) }
+            }
         }
         // No height of its own: the list is as tall as its scroll view lets
         // it be, a prompt as short as its one line and its hint. A maximum
@@ -350,8 +376,9 @@ struct ActionPaletteView: View {
         // finds among the actions is set with the query itself (`edit`).
         .task(id: query) {
             let searched = query
-            // A prompt's text is an answer, not a search.
-            guard asking == nil, searched.count >= 2 else {
+            // A prompt's text is an answer, not a search; a narrowed list
+            // searches its own rows only.
+            guard asking == nil, narrowed == nil, searched.count >= 2 else {
                 if !transcriptHits.isEmpty { transcriptHits = [] }
                 return
             }
@@ -360,7 +387,7 @@ struct ActionPaletteView: View {
             let hits = await transcriptSearch(searched)
             // The text may have moved on while the query ran: stale hits would
             // answer a question nobody is asking any more.
-            guard !Task.isCancelled, searched == query, asking == nil else { return }
+            guard !Task.isCancelled, searched == query, asking == nil, narrowed == nil else { return }
             transcriptHits = hits
             clampSelection(to: listing.rows.count + hits.count)
         }
@@ -388,11 +415,12 @@ struct ActionPaletteView: View {
 
     private func field(_ proxy: ScrollViewProxy) -> some View {
         HStack(spacing: DefaultTheme.space(10)) {
-            AppIcon(asking?.icon ?? "magnifyingglass", size: 15.5)
+            AppIcon(asking?.icon ?? narrowed?.icon ?? "magnifyingglass", size: 15.5)
                 .foregroundStyle(DefaultTheme.secondaryText)
             // One field for the search and for a prompt: it keeps the
             // keyboard when the palette changes from one to the other.
-            TextField(asking?.prompt?.title ?? "Search commands, settings, projects, sessions…",
+            TextField(asking?.prompt?.title ?? narrowed?.scope?.placeholder
+                      ?? "Search commands, settings, projects, sessions…",
                       text: Binding(get: { query }, set: { edit($0) }))
                 .textFieldStyle(.plain)
                 .themeFont(size: 15)
@@ -427,8 +455,11 @@ struct ActionPaletteView: View {
     /// `refold`: the action list changed, its folded titles are stale.
     private func found(by text: String, refold: Bool = false) -> PaletteListing {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
+        let section = narrowed?.scope?.section
         guard !trimmed.isEmpty else {
             if refold, !keys.isEmpty { keys = [] }
+            // Narrowed: every row of the section, before anything is typed.
+            if let section { return PaletteListing(actions.filter { $0.section == section }) }
             return PaletteListing(launcher: actions)
         }
         var folded: [[Character]] = refold ? [] : keys
@@ -436,8 +467,9 @@ struct ActionPaletteView: View {
             folded = actions.map { CommandPalette.key(for: $0.title) }
             keys = folded
         }
-        let ranked: [PaletteAction] = CommandPalette.rankIndices(query: trimmed, keys: folded)
+        var ranked: [PaletteAction] = CommandPalette.rankIndices(query: trimmed, keys: folded)
             .map { actions[$0] }
+        if let section { ranked.removeAll { $0.section != section } }
         return PaletteListing(ranked)
     }
 
@@ -567,6 +599,22 @@ struct ActionPaletteView: View {
         }
     }
 
+    // MARK: A narrowed list
+
+    /// The list becomes the action's section: same panel, same field, the
+    /// keyboard where it was, the row it names selected.
+    private func narrow(to action: PaletteAction) {
+        guard let scope = action.scope else { return }
+        narrowed = action
+        query = ""
+        transcriptHits = []
+        let shown = found(by: "")
+        listing = shown
+        selection = scope.selects.flatMap { id in shown.rows.firstIndex { $0.id == id } } ?? 0
+        restingPointer = NSEvent.mouseLocation
+        searchFocused = true
+    }
+
     // MARK: Footer
 
     private var footer: some View {
@@ -574,7 +622,7 @@ struct ActionPaletteView: View {
             if asking == nil {
                 legend("↑↓", "navigate")
                 legend("enter", "select")
-                legend("esc", "close")
+                legend("esc", narrowed == nil ? "close" : "back")
             } else {
                 legend("enter", "confirm")
                 legend("esc", "back")
@@ -617,13 +665,14 @@ struct ActionPaletteView: View {
         back()
     }
 
-    /// Esc: out of a prompt, back to the list, on the action that asked;
-    /// out of the list, the palette closes.
+    /// Esc: out of a prompt or a narrowed list, back to the list, on the
+    /// action that asked; out of the list, the palette closes.
     private func back() {
-        guard let asked = asking else {
+        guard let asked = asking ?? narrowed else {
             isPresented = false
             return
         }
+        narrowed = nil
         let shown = found(by: "")
         asking = nil
         promptError = nil
@@ -648,6 +697,10 @@ struct ActionPaletteView: View {
     private func run(_ action: PaletteAction) {
         guard action.prompt == nil else {
             ask(action)
+            return
+        }
+        if action.scope != nil {
+            narrow(to: action)
             return
         }
         isPresented = false
