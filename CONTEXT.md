@@ -72,6 +72,10 @@ _Avoid_ : log, historique (« historique » = la liste des sessions passées)
 La seconde façon de voir une session dans l'onglet Sessions (ADR-0023) : la conversation de sa session native en messages — Markdown rendu, appels d'outils repliés, champ de réponse —, lue dans le fichier `.jsonl` que l'agent tient lui-même. L'autre est son terminal, où l'agent tourne et où l'on répond à ses demandes de permission ; « Terminal | Chat » passe de l'une à l'autre. Ce qu'on y écrit est tapé dans le terminal.
 _Avoid_ : transcript (c'est l'enregistrement d'un terminal), historique (la liste des sessions passées)
 
+**Action de fin de session** :
+Un prompt, réglé une fois pour toutes dans Réglages › Sessions, que Loom donne à un claude en arrière-plan chaque fois qu'une session se termine (ADR-0028) : claude reprend une copie de la conversation de la session native, sans rien y ajouter, et ne touche qu'aux fichiers du dossier de la session et de celui de l'action (un vault Obsidian, un journal). Deux préréglages : la note Obsidian du ticket, le journal des points bloquants. À ne pas confondre avec la suite mise en file par le bouton ↳ d'une session, qui lance une nouvelle session visible.
+_Avoid_ : hook (les hooks sont ceux de Claude Code, ADR-0005), post-session, tâche de fin
+
 **Reprise** :
 Relance d'une session `interrupted` via le mécanisme natif de l'agent (ex. `claude --resume <session native>`).
 _Avoid_ : restauration (les PTY ne survivent pas ; on reprend la conversation, pas le process)

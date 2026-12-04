@@ -3855,6 +3855,21 @@ struct SessionDetailView: View {
                             followUpShown = false
                         }
                     }
+                    // ADR-0028: the global actions of Settings › Sessions, skippable here.
+                    let endActions = model.sessionEndActionCount(badges: item?.badges ?? [])
+                    if endActions > 0 {
+                        Divider().overlay(DefaultTheme.cardBorder)
+                        Toggle(isOn: Binding(
+                            get: { !model.sessionEndSkips.contains(sessionID) },
+                            set: { model.setSkipsSessionEndActions(!$0, for: sessionID) })) {
+                            Text(endActions == 1 ? "…and run my end-of-session action"
+                                 : "…and run my \(endActions) end-of-session actions")
+                                .themeFont(size: 12)
+                                .foregroundStyle(DefaultTheme.primaryText)
+                        }
+                        .toggleStyle(.checkbox)
+                        .help("The actions set in Settings › Sessions › When a session ends")
+                    }
                 }
                 .padding(DefaultTheme.space(14))
                 .background(DefaultTheme.surface)
