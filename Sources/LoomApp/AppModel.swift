@@ -2498,7 +2498,7 @@ public final class AppModel {
     /// worktree, its card), keyed by their own id → the workspace's parent
     /// session. A display link, kept across launches: the member stays a
     /// session of its own — its record, its conversation, its Resume.
-    public private(set) var workspaceMembership: WorkspaceMembers = {
+    public internal(set) var workspaceMembership: WorkspaceMembers = {
         let raw = (UserDefaults.standard.dictionary(forKey: "loom.workspace.members") as? [String: String]) ?? [:]
         var members: [SessionID: SessionID] = [:]
         for (child, parent) in raw {

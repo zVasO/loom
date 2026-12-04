@@ -13,11 +13,13 @@ struct WorkspaceMembersTests {
     @Test("a member moves into another workspace: one row less here, one more there")
     func versUnAutreWorkspace() throws {
         var members = WorkspaceMembers([side: dp1])
-        #expect(try members.move(side, into: dp2))
+        let moved = try members.move(side, into: dp2)
+        #expect(moved)
         #expect(members.parent(of: side) == dp2)
         #expect(members.members(of: dp1).isEmpty)
         #expect(members.members(of: dp2) == [side])
-        #expect(try !members.move(side, into: dp2), "already there: nothing changes")
+        let again = try members.move(side, into: dp2)
+        #expect(!again, "already there: nothing changes")
     }
 
     @Test("dropped on a member's row, a session joins that member's workspace, never nests under it")
@@ -33,7 +35,8 @@ struct WorkspaceMembersTests {
     @Test("a lone workspace becomes a row of another; one with sessions or tabs stays a workspace")
     func workspaceSeul() throws {
         var members = WorkspaceMembers([side: dp1])
-        #expect(try members.move(lone, into: dp2))
+        let joined = try members.move(lone, into: dp2)
+        #expect(joined)
         #expect(members.root(of: lone) == dp2)
         #expect(throws: WorkspaceMembers.Problem.holdsSessions(1)) { try members.move(dp1, into: dp2) }
         #expect(throws: WorkspaceMembers.Problem.holdsTabs) {
@@ -46,9 +49,11 @@ struct WorkspaceMembersTests {
     @Test("detached, a member is a workspace of its own; a workspace has nothing to leave")
     func detacher() {
         var members = WorkspaceMembers([side: dp1])
-        #expect(members.detach(side))
+        let detached = members.detach(side)
+        #expect(detached)
         #expect(members.parent(of: side) == nil && members.root(of: side) == side)
-        #expect(!members.detach(dp1))
+        let nothing = members.detach(dp1)
+        #expect(!nothing)
     }
 
     @Test("prune: a member whose session or workspace is gone leaves the map")
