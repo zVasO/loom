@@ -15,11 +15,15 @@ public enum SlashCompletion {
         return String(rest)
     }
 
-    /// The commands `query` may be, best first: those whose name (or one
-    /// of its aliases) starts with it, then those it threads through as the
-    /// ⌘K palette matches (a word starts after `-`, `_` or `:`), then those
-    /// whose description holds it. Ties keep the catalog's order; an empty
-    /// query keeps it all.
+    /// The commands `query` may be, most relevant first, read again at each
+    /// keystroke: the exact name (or alias), then the names it starts —
+    /// shorter first —, then the names one of whose words it starts
+    /// (`review` in `security-review`), then the names that hold it, then
+    /// those it threads through word by word (`sr`, `secrev`), then — from
+    /// three letters — the descriptions one of whose words it starts.
+    /// Letters scattered through a name do not match: each new letter
+    /// narrows the list. Ties keep the catalog's order; an empty query
+    /// keeps it all.
     public static func matches(_ query: String, in catalog: [SlashCommand]) -> [SlashCommand] {
         matches(query, in: Index(catalog))
     }
@@ -28,57 +32,79 @@ public enum SlashCompletion {
     /// match is folded when the catalog arrives, not at each keystroke.
     public static func matches(_ query: String, in index: Index) -> [SlashCommand] {
         let catalog = index.commands
-        let needle = query.lowercased()
+        let needle = String(CommandPalette.key(for: query.trimmingCharacters(in: .whitespaces)))
         guard !needle.isEmpty else { return catalog }
-        var prefixed: [Int] = []
-        var rest: [Int] = []
+        var ranked: [(position: Int, rank: Int, length: Int)] = []
         for position in catalog.indices {
-            let starts = index.starts[position]
-            if starts.contains(where: { $0.hasPrefix(needle) }) {
-                prefixed.append(position)
-            } else {
-                rest.append(position)
+            guard let rank = rank(needle, at: position, in: index) else { continue }
+            ranked.append((position, rank, catalog[position].name.count))
+        }
+        ranked.sort { lhs, rhs in
+            if lhs.rank != rhs.rank { return lhs.rank < rhs.rank }
+            if lhs.length != rhs.length { return lhs.length < rhs.length }
+            return lhs.position < rhs.position
+        }
+        return ranked.map { catalog[$0.position] }
+    }
+
+    /// How well `needle` (folded) names the command at `position`: lower
+    /// is better, nil is no match.
+    static func rank(_ needle: String, at position: Int, in index: Index) -> Int? {
+        let names = index.starts[position]
+        if names.contains(needle) { return 0 }
+        if names.contains(where: { $0.hasPrefix(needle) }) { return 1 }
+        let words = index.words[position]
+        if words.contains(where: { $0.hasPrefix(needle) }) { return 2 }
+        if needle.count >= 2, names.contains(where: { $0.contains(needle) }) { return 3 }
+        if needle.count >= 2, threads(Array(needle), through: words) { return 4 }
+        if needle.count >= 3, index.details[position].contains(where: { $0.hasPrefix(needle) }) { return 5 }
+        return nil
+    }
+
+    /// The query read as the starts of the name's words, in order: each
+    /// word gives one letter or more from its start (`sr`, `secrev`,
+    /// `sec-r` for `security-review`).
+    static func threads(_ query: [Character], through words: [String]) -> Bool {
+        let letters = words.map { Array($0) }
+        func match(_ q: Int, _ w: Int) -> Bool {
+            if q == query.count { return true }
+            guard w < letters.count else { return false }
+            let word = letters[w]
+            var taken = 0
+            // As many letters of this word as follow, then the next word —
+            // or fewer, when the rest needs them elsewhere.
+            while taken < word.count, q + taken < query.count, word[taken] == query[q + taken] {
+                taken += 1
             }
-        }
-        // The exact name, then the shorter names: `/re` offers `review` before `release-notes`.
-        prefixed.sort { lhs, rhs in
-            let leftExact = index.starts[lhs].contains(needle)
-            let rightExact = index.starts[rhs].contains(needle)
-            if leftExact != rightExact { return leftExact }
-            let left = catalog[lhs].name.count, right = catalog[rhs].name.count
-            return left != right ? left < right : lhs < rhs
-        }
-        let folded = CommandPalette.key(for: needle)
-        var threaded: [(position: Int, score: Int)] = []
-        var described: [Int] = []
-        for position in rest {
-            if let score = CommandPalette.score(folded, inKey: index.nameKeys[position]) {
-                threaded.append((position, score))
-            } else if index.details[position].contains(String(folded)) {
-                described.append(position)
+            if taken > 0 {
+                var count = taken
+                while count > 0 {
+                    if match(q + count, w + 1) { return true }
+                    count -= 1
+                }
             }
+            return match(q, w + 1)
         }
-        threaded.sort { $0.score != $1.score ? $0.score > $1.score : $0.position < $1.position }
-        return (prefixed + threaded.map(\.position) + described).map { catalog[$0] }
+        return match(0, 0)
     }
 
     /// A catalog as the match reads it, built once per catalog.
     public struct Index: Sendable {
         public let commands: [SlashCommand]
-        /// Lower-cased names a typed prefix may start: the name, its part
-        /// after a plugin's `:`, its aliases.
+        /// Folded names a typed prefix may start: the name, its part after
+        /// a plugin's `:`, its aliases.
         let starts: [[String]]
-        /// The name as the palette's matching reads words, folded.
-        let nameKeys: [[Character]]
-        /// The description, folded.
-        let details: [String]
+        /// The name's words (split at `-`, `_`, `:` and spaces), folded.
+        let words: [[String]]
+        /// The description's words, folded.
+        let details: [[String]]
 
         public init(_ commands: [SlashCommand]) {
             self.commands = commands
             starts = commands.map { command in
                 var names: [String] = []
                 for name in [command.name] + command.aliases {
-                    let lowered = name.lowercased()
+                    let lowered = String(CommandPalette.key(for: name))
                     names.append(lowered)
                     // A plugin's `name:skill` starts where its skill does, too.
                     if let local = lowered.split(separator: ":").last, local.count < lowered.count {
@@ -87,15 +113,20 @@ public enum SlashCompletion {
                 }
                 return names
             }
-            nameKeys = commands.map { CommandPalette.key(for: SlashCompletion.spaced($0.name)) }
-            details = commands.map { String(CommandPalette.key(for: $0.description)) }
+            words = commands.map { command in
+                SlashCompletion.words(of: String(CommandPalette.key(for: command.name)))
+            }
+            details = commands.map { command in
+                String(CommandPalette.key(for: command.description))
+                    .split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+                    .map(String.init)
+            }
         }
     }
 
-    /// The name as the palette's matching reads words: `security-review`
-    /// as `security review`, so `sr` finds it.
-    static func spaced(_ name: String) -> String {
-        String(name.map { "-_:".contains($0) ? " " : $0 })
+    /// `security-review` as `security`, `review`.
+    static func words(of name: String) -> [String] {
+        name.split(whereSeparator: { "-_: ".contains($0) }).map(String.init)
     }
 }
 
@@ -150,6 +181,8 @@ struct SlashSuggestionList: View {
             .frame(maxHeight: DefaultTheme.size(Self.rowHeight) * CGFloat(min(commands.count, Self.visibleRows))
                    + DefaultTheme.space(8))
             .onChange(of: selected) { proxy.scrollTo(selected) }
+            // Filtered again by a keystroke: the best match, at the top, in view.
+            .onChange(of: commands) { proxy.scrollTo(0, anchor: .top) }
         }
         .background(DefaultTheme.surfaceRaised, in: RoundedRectangle(cornerRadius: DefaultTheme.radius(10)))
         .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(10))

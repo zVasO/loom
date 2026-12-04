@@ -47,6 +47,9 @@ struct SessionChatPane: View {
     @State private var slashCommands: [SlashCommand] = []
     /// The session `slashCommands` were read for.
     @State private var slashRead: SessionID?
+    /// Bumped when this session just opened (⌘T, ⌘N): the composer takes
+    /// the keyboard.
+    @State private var composerFocus = 0
 
     private struct JournalAnswer: Equatable {
         var wait: AppModel.SessionWait
@@ -168,6 +171,7 @@ struct SessionChatPane: View {
             ConversationComposer(text: $draft, images: $images,
                                  placeholder: isLive ? "Message claude" : "This session has ended",
                                  isEnabled: canSend, isSending: isSending,
+                                 focusRequest: composerFocus,
                                  slashCommands: slashCommands,
                                  onStop: working ? { stop() } : nil,
                                  onSendNow: working ? { sendNow() } : nil,
@@ -255,6 +259,9 @@ struct SessionChatPane: View {
             }
         }
         .onChange(of: sessionID) { restoreDraft() }
+        .onReceive(NotificationCenter.default.publisher(for: .loomFocusSession)) { note in
+            if note.object as? SessionID == sessionID { composerFocus += 1 }
+        }
     }
 
     @ViewBuilder

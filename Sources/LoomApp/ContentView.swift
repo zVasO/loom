@@ -880,6 +880,18 @@ struct ContentView: View {
             if let id = await model.launchClaude(inWorkspace: workspace) {
                 selected = .session(id)
                 tab = .sessions
+                ContentView.focus(id)
+            }
+        }
+    }
+
+    /// The session just opened takes the keyboard, whoever held it (the
+    /// composer of the chat left, the sidebar): asked once its pane is up,
+    /// and once more for a pane that mounts late (the boot placeholder).
+    static func focus(_ id: SessionID) {
+        for delay in [0.05, 0.4, 1.2] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                NotificationCenter.default.post(name: .loomFocusSession, object: id)
             }
         }
     }
@@ -892,6 +904,7 @@ struct ContentView: View {
             if let id = await model.launchSession(in: projectID, placement: placement) {
                 selected = .session(id)
                 tab = .sessions
+                ContentView.focus(id)
             }
         }
     }
@@ -2463,10 +2476,15 @@ struct SessionsView: View {
                 model.toggleViewMode(for: id)
             }
         }
-        // ⌘T only exists in a terminal or browser context, and NECESSARILY
-        // creates a tab of the same type, in the horizontal bar.
+        // ⌘T: in a terminal or browser tab bar, a tab of the same type; on a
+        // claude session (or anywhere else), another claude in the workspace
+        // that has the focus — and the keyboard goes to it.
         .onReceive(NotificationCenter.default.publisher(for: .loomNewTab)) { _ in
-            guard let context = stripContext else { return }
+            guard let context = stripContext else {
+                // ⌘N's own path: the window knows the workspace in focus.
+                NotificationCenter.default.post(name: .loomNewSession, object: nil)
+                return
+            }
             switch context.kind {
             case .web:
                 selected = .webPane(model.openBrowserPane(for: context.parent?.id))
@@ -2475,6 +2493,7 @@ struct SessionsView: View {
                     Task {
                         if let id = await model.launchShell(for: parent) {
                             selected = .session(id)
+                            ContentView.focus(id)
                         }
                     }
                 }
@@ -3861,6 +3880,12 @@ struct SessionDetailView: View {
         // Back from the chat view, the terminal is where typing goes.
         .onChange(of: viewMode) { _, mode in
             if mode == .terminal { terminalFocusRequest += 1 }
+        }
+        // A session just opened (⌘T, ⌘N): its terminal takes the keyboard.
+        // The chat view's composer answers the same note itself.
+        .onReceive(NotificationCenter.default.publisher(for: .loomFocusSession)) { note in
+            guard note.object as? SessionID == sessionID, viewMode == .terminal else { return }
+            terminalFocusRequest += 1
         }
         .task(id: InfoKey(shown: infoShown, state: item?.state)) {
             guard infoShown else { return }

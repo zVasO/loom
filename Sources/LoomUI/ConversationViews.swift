@@ -115,11 +115,6 @@ public struct ConversationList: View {
     @State private var atBottom = true
     /// How many of the last rows are laid out.
     @State private var shown = ConversationList.page
-    /// The one row whose text can be selected: the one the pointer rests
-    /// on. Selectable text is a platform view per paragraph, and a list
-    /// where every row had it cost a third of each scrolled frame.
-    @State private var armed: String?
-    @State private var arming: Task<Void, Never>?
 
     /// The scroll view's own space: where the end of the conversation is measured.
     private static let scroll = "loom.conversation.scroll"
@@ -185,11 +180,16 @@ public struct ConversationList: View {
                     // ones come a page at a time, on request.
                     VStack(alignment: .leading, spacing: 0) {
                         if hiddenCount > 0 {
-                            EarlierMessagesButton(count: hiddenCount) { shown += Self.page * 2 }
+                            EarlierMessagesButton(count: hiddenCount) { showEarlier(proxy) }
                                 .padding(.bottom, DefaultTheme.space(14))
                         }
                         rows(lastUser: lastUser, bubble: bubble)
                     }
+                    // Every text of the list can be selected, as on a web
+                    // page: through the environment, set once for all rows —
+                    // never switched on and off under the pointer, which
+                    // rebuilt the row under a click.
+                    .textSelection(.enabled)
                     .padding(.vertical, DefaultTheme.space(16))
                     // Outside the lazy stack, and last: the end must report
                     // where it is even a long way under the viewport, and
@@ -199,8 +199,10 @@ public struct ConversationList: View {
                 .frame(maxWidth: ConversationLayout.columnWidth)
                 .padding(.horizontal, margin)
                 .frame(maxWidth: .infinity)
+                // A selection dragged past the top or the bottom scrolls on.
+                .background(SelectionAutoScroll(replaysDrag: true))
             }
-            .defaultScrollAnchor(.bottom)
+            .modifier(ConversationScrollAnchor())
             .coordinateSpace(name: Self.scroll)
             // On arriving, and when the pane changes size: to the end, once
             // laid out — what the anchor alone sometimes misses.
@@ -219,6 +221,12 @@ public struct ConversationList: View {
                 guard atBottom else { return }
                 proxy.scrollTo(Self.endID, anchor: .bottom)
             }
+            // A row of the end that grew (a result came in): followed too,
+            // now that a row opened by the reader grows downwards.
+            .onChange(of: entries) { _, _ in
+                guard atBottom else { return }
+                proxy.scrollTo(Self.endID, anchor: .bottom)
+            }
             .overlay(alignment: .bottomTrailing) {
                 if !atBottom {
                     JumpToLatestButton {
@@ -228,7 +236,52 @@ public struct ConversationList: View {
                     .padding(.bottom, DefaultTheme.space(12))
                 }
             }
+            // The sub-agents at work, pinned under the conversation: still
+            // in sight while the reader scrolls up through it.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                let running = runningAgents(lastUser: lastUser)
+                if !running.isEmpty {
+                    RunningAgentsBar(agents: running) { id in reveal(id, proxy: proxy) }
+                        .frame(maxWidth: ConversationLayout.columnWidth)
+                        .padding(.horizontal, margin)
+                        .padding(.top, DefaultTheme.space(6))
+                        .frame(maxWidth: .infinity)
+                        .background(DefaultTheme.contentBackground)
+                }
+            }
         }
+    }
+
+    /// The sub-agents of the turn being written that have not answered yet.
+    private func runningAgents(lastUser: Int) -> [RunningAgentsBar.Item] {
+        guard isWorking else { return [] }
+        var found: [RunningAgentsBar.Item] = []
+        for (index, entry) in entries.enumerated() where index > lastUser {
+            guard case .tool(let call) = entry.kind, let agent = call.agent, call.result == nil else { continue }
+            found.append(.init(id: entry.id, title: agent.description.isEmpty ? "Sub-agent" : agent.description,
+                               type: agent.type))
+        }
+        return found
+    }
+
+    /// A pinned sub-agent clicked: its card, open, at the top of the view.
+    private func reveal(_ id: String, proxy: ScrollViewProxy) {
+        if let index = entries.firstIndex(where: { $0.id == id }), index < hiddenCount {
+            shown = entries.count - index
+        }
+        opened.insert(id)
+        DispatchQueue.main.async {
+            withAnimation(.hover) { proxy.scrollTo(id, anchor: .top) }
+        }
+    }
+
+    /// The earlier messages, laid out above: the reader stays on the
+    /// message that was the first one, rather than thrown to the top.
+    private func showEarlier(_ proxy: ScrollViewProxy) {
+        let first = entries.dropFirst(hiddenCount).first?.id
+        shown += Self.page * 2
+        guard let first else { return }
+        DispatchQueue.main.async { proxy.scrollTo(first, anchor: .top) }
     }
 
     /// To the end of the conversation, once the list is laid out — and once
@@ -247,19 +300,6 @@ public struct ConversationList: View {
     /// 80 rows of Markdown took 15 ms of a frame's 16, 30 take 2.
     private static let page = 30
 
-    /// The pointer came onto a row, or left it. A row is armed for
-    /// selection once the pointer has rested on it a moment — never while
-    /// rows only pass under it, as they do while the list scrolls — and
-    /// stays so until another one is: a selection outlives the pointer.
-    private func hover(_ inside: Bool, on id: String) {
-        arming?.cancel()
-        guard inside, armed != id else { return }
-        arming = Task {
-            try? await Task.sleep(for: .milliseconds(140))
-            guard !Task.isCancelled else { return }
-            armed = id
-        }
-    }
     private var hiddenCount: Int { max(0, entries.count - shown) }
 
     /// The rows, in either stack.
@@ -270,14 +310,14 @@ public struct ConversationList: View {
                                  isOpen: opened.contains(entry.id),
                                  isRunning: isWorking && index > lastUser,
                                  bubbleWidth: bubble,
-                                 isSelectable: armed == entry.id,
                                  loadAgent: loadAgent,
                                  onToggle: { toggle(entry.id) })
                 // A value: when claude's file grows, only the
                 // rows that changed are drawn again.
                 .equatable()
-                .onHover { hover($0, on: entry.id) }
                 .padding(.top, gap(before: index))
+                // Where a pinned sub-agent scrolls to.
+                .id(entry.id)
         }
         ForEach(pending) { sent in
             UserBubble(text: sent.userText, images: sent.images, key: sent.id, maxWidth: bubble)
@@ -329,6 +369,105 @@ public struct ConversationList: View {
     }
 }
 
+/// Where the list holds when its content changes size. It opens at the
+/// end; then, on macOS 15 and later, a row the reader opens grows
+/// downwards from where it was clicked — anchored at the bottom, it grew
+/// upwards, and the row slid away from under the pointer. Following the
+/// end as claude writes is the list's own `scrollTo`.
+private struct ConversationScrollAnchor: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 15.0, *) {
+            content
+                .defaultScrollAnchor(.bottom, for: .initialOffset)
+                .defaultScrollAnchor(.top, for: .sizeChanges)
+        } else {
+            content.defaultScrollAnchor(.bottom)
+        }
+    }
+}
+
+/// The sub-agents at work, pinned under the conversation: one line each,
+/// a click opens its card and scrolls to it.
+struct RunningAgentsBar: View {
+    struct Item: Identifiable, Equatable {
+        let id: String
+        let title: String
+        let type: String
+    }
+
+    let agents: [Item]
+    let onSelect: (String) -> Void
+
+    /// Lines shown before the bar scrolls.
+    private static let visibleRows = 4
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DefaultTheme.space(2)) {
+            HStack(spacing: DefaultTheme.space(6)) {
+                Circle().fill(DefaultTheme.badgeColor(for: .working)).frame(width: 6, height: 6)
+                Text(agents.count == 1 ? "1 agent at work" : "\(agents.count) agents at work")
+                    .themeFont(size: 10.5, weight: .semibold, design: .monospaced)
+                    .foregroundStyle(DefaultTheme.secondaryText)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, DefaultTheme.space(8))
+            .padding(.top, DefaultTheme.space(4))
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(agents) { agent in
+                        RunningAgentRow(item: agent) { onSelect(agent.id) }
+                    }
+                }
+            }
+            .scrollIndicators(agents.count > Self.visibleRows ? .automatic : .never)
+            .frame(maxHeight: DefaultTheme.size(26) * CGFloat(min(agents.count, Self.visibleRows)))
+        }
+        .padding(DefaultTheme.space(4))
+        .background(DefaultTheme.surface, in: RoundedRectangle(cornerRadius: DefaultTheme.radius(10)))
+        .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(10))
+            .strokeBorder(DefaultTheme.badgeColor(for: .working).opacity(0.45), lineWidth: 1))
+    }
+}
+
+private struct RunningAgentRow: View {
+    let item: RunningAgentsBar.Item
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: DefaultTheme.space(8)) {
+                ProgressView().controlSize(.mini)
+                AppIcon("person.2", size: 12)
+                    .foregroundStyle(DefaultTheme.accentInk)
+                Text(item.title)
+                    .themeFont(size: 12, weight: .medium)
+                    .foregroundStyle(DefaultTheme.primaryText)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if !item.type.isEmpty {
+                    Text(item.type)
+                        .themeFont(size: 10.5, design: .monospaced)
+                        .foregroundStyle(DefaultTheme.mutedText)
+                        .lineLimit(1)
+                        .fixedSize()
+                }
+                Spacer(minLength: 0)
+                AppIcon("arrow.up.right", size: 10)
+                    .foregroundStyle(hovered ? DefaultTheme.primaryText : DefaultTheme.mutedText)
+            }
+            .padding(.horizontal, DefaultTheme.space(8))
+            .frame(height: DefaultTheme.size(26))
+            .background(hovered ? DefaultTheme.wash2 : Color.clear,
+                        in: RoundedRectangle(cornerRadius: DefaultTheme.radius(6)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+        .help("Show what this sub-agent is doing")
+    }
+}
+
 // MARK: - Rows
 
 private struct ConversationEntryRow: View, Equatable {
@@ -336,8 +475,6 @@ private struct ConversationEntryRow: View, Equatable {
     let isOpen: Bool
     let isRunning: Bool
     let bubbleWidth: CGFloat
-    /// Its text can be selected: the row the pointer rests on.
-    var isSelectable = false
     /// Reads a sub-agent's conversation. Compared by its presence only: it
     /// comes once the session's file is found, after the first rows.
     var loadAgent: ConversationAgentLoader? = nil
@@ -346,21 +483,12 @@ private struct ConversationEntryRow: View, Equatable {
 
     static func == (lhs: Self, rhs: Self) -> Bool {
         lhs.entry == rhs.entry && lhs.isOpen == rhs.isOpen && lhs.isRunning == rhs.isRunning
-            && lhs.bubbleWidth == rhs.bubbleWidth && lhs.isSelectable == rhs.isSelectable
+            && lhs.bubbleWidth == rhs.bubbleWidth
             && (lhs.loadAgent == nil) == (rhs.loadAgent == nil)
     }
 
-    var body: some View {
-        // Through the environment: every text of the row follows.
-        if isSelectable {
-            content.textSelection(.enabled)
-        } else {
-            content
-        }
-    }
-
     @ViewBuilder
-    private var content: some View {
+    var body: some View {
         switch entry.kind {
         case .assistant(let text):
             MarkdownBlockView(text, size: 13)
@@ -449,6 +577,9 @@ private struct FoldedRowHeader<Content: View>: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // The click is the button's: selectable, its label took it, and
+        // the row did not open.
+        .textSelection(.disabled)
         .onHover { hovered = $0 }
         .animation(.hover, value: hovered)
     }
@@ -606,6 +737,7 @@ private struct AgentCallCard: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .textSelection(.disabled)
         .onHover { hovered = $0 }
         .help(isOpen ? "Fold the sub-agent" : "See what this sub-agent did")
     }
@@ -690,7 +822,6 @@ private struct SubagentTranscript: View {
                                          isOpen: opened.contains(entry.id),
                                          isRunning: isRunning,
                                          bubbleWidth: bubbleWidth * 0.9,
-                                         isSelectable: true,
                                          loadAgent: load,
                                          onToggle: {
                                              if opened.contains(entry.id) {
@@ -786,6 +917,7 @@ private struct EarlierMessagesButton: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .textSelection(.disabled)
         .frame(maxWidth: .infinity)
     }
 }
