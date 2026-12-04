@@ -656,8 +656,22 @@ struct ContentView: View {
         }
 
         // Themes — quick-apply, filterable by name; and the appearance.
-        for family in ThemeStore.shared.families {
-            actions.append(PaletteAction(id: "theme.\(family.name)", icon: "paintpalette",
+        // "Change theme…" shows in the launcher pose and narrows the palette
+        // to them, on the theme in use.
+        let themes = ThemeStore.shared
+        let globalTheme = themes.globalFamilyName
+        let projectTheme = model.selectedProject.flatMap { themes.projectThemeName($0) }
+        actions.append(PaletteAction(id: "act.changeTheme", icon: "paintpalette",
+                                     title: "Change theme…",
+                                     subtitle: projectTheme.map { "\(globalTheme) — this project uses \($0)" }
+                                         ?? "Now \(globalTheme)",
+                                     section: "Actions",
+                                     scope: PaletteScope(section: "Theme", placeholder: "Search themes…",
+                                                         selects: "theme.\(globalTheme)")) {})
+        for family in themes.families {
+            let inUse = family.name == globalTheme
+            actions.append(PaletteAction(id: "theme.\(family.name)",
+                                         icon: inUse ? "checkmark.circle.fill" : "paintpalette",
                                          title: "Set theme: \(family.name)",
                                          subtitle: "\(family.variantLightName) · \(family.variantDarkName)",
                                          section: "Theme") {

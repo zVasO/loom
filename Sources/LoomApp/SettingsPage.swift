@@ -1237,18 +1237,28 @@ struct SettingsPage: View {
 /// A family in the picker grid: its two variants side by side — each half
 /// on its own background with its signature swatches — so the card shows
 /// what the theme looks like by day and by night.
-private struct ThemeCard: View {
+///
+/// A VALUE the grid compares (`.equatable()`): the pointer moving to
+/// another card changes the preview, not the two dozen cards — each of
+/// which paints two palettes in their own fonts. Its palettes are built
+/// once (`cachedPalette`), not on every pass; the closures are left out of
+/// the comparison, they only ever name this card's family.
+private struct ThemeCard: View, Equatable {
     let family: ThemeFamily
     let isActive: Bool
     let onSelect: () -> Void
     let onHover: (Bool) -> Void
     @State private var hovered = false
 
+    static func == (lhs: ThemeCard, rhs: ThemeCard) -> Bool {
+        lhs.isActive == rhs.isActive && lhs.family == rhs.family
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 0) {
-                half(family.palette(dark: false))
-                half(family.palette(dark: true))
+                half(family.cachedPalette(dark: false))
+                half(family.cachedPalette(dark: true))
             }
             HStack(spacing: DefaultTheme.space(6)) {
                 Text(family.name)
@@ -1275,7 +1285,9 @@ private struct ThemeCard: View {
             .stroke(isActive ? DefaultTheme.accent : (hovered ? DefaultTheme.accent.opacity(0.5)
                                                               : DefaultTheme.cardBorder),
                     lineWidth: isActive ? 1.5 : 1))
-        .themeShadow(.sm, radius: 10)
+        // No theme shadow under the cards: a theme that casts one blurred
+        // and cut out two dozen of them on every scroll of the page. The
+        // edge marks a card; the preview shows the theme's own shadow.
         .contentShape(Rectangle())
         .onTapGesture(perform: onSelect)
         .onHover { inside in
@@ -1314,6 +1326,9 @@ private struct ThemeCard: View {
 private struct ThemeGallery: View {
     /// The family under the pointer in the grid — what the preview shows.
     @State private var hoveredFamily: String?
+    /// The pointer's next card, shown once it rests there: a sweep across
+    /// the grid rebuilds the preview once, not once per card crossed.
+    @State private var hoverDelay: Task<Void, Never>?
     /// Which variant the preview shows; starts on the app's, switchable.
     @State private var previewDark: Bool
 
@@ -1340,8 +1355,9 @@ private struct ThemeGallery: View {
                               onHover: { inside in
                                   // Kept on leaving the card: the pointer can
                                   // reach the preview's switch and button.
-                                  if inside { hoveredFamily = family.name }
+                                  if inside { preview(family.name) }
                               })
+                    .equatable()
                     .contextMenu {
                         if !family.isBuiltIn {
                             if family.hasDesign {
@@ -1363,7 +1379,25 @@ private struct ThemeGallery: View {
         // The preview goes back to the theme in use once the pointer has
         // left the gallery — cards and preview.
         .onHover { inside in
-            if !inside { hoveredFamily = nil }
+            guard !inside else { return }
+            hoverDelay?.cancel()
+            hoverDelay = nil
+            if hoveredFamily != nil { hoveredFamily = nil }
+        }
+        .onDisappear { hoverDelay?.cancel() }
+    }
+
+    /// The preview follows the pointer once it rests on a card.
+    private func preview(_ name: String) {
+        hoverDelay?.cancel()
+        guard name != hoveredFamily else {
+            hoverDelay = nil
+            return
+        }
+        hoverDelay = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(90))
+            guard !Task.isCancelled else { return }
+            hoveredFamily = name
         }
     }
 

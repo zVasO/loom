@@ -32,7 +32,7 @@ struct ThemePreview: View {
 
     private var palette: ThemePalette {
         if let cached = cache.palette, cache.family == family, cache.dark == dark { return cached }
-        let built = family.palette(dark: dark)
+        let built = family.cachedPalette(dark: dark)
         cache.family = family
         cache.dark = dark
         cache.palette = built
