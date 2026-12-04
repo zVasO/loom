@@ -14,7 +14,7 @@ import SwiftUI
 /// is read against.
 enum SettingsAnchor: String, CaseIterable, Identifiable {
     case general, terminal, shortcuts
-    case sessions, sessionLaunch, sessionEnd, instructions, badges
+    case sessions, sessionLaunch, sessionEnd, instructions, badges, supervisor
     case agents, agentTools, agentEngine, agentNetwork, agentPage
     case review, reviewWorktrees, reviewCommand, scheduledReviews
     case appearance, appearanceMode, themes, documents
@@ -32,7 +32,7 @@ enum SettingsAnchor: String, CaseIterable, Identifiable {
     /// The groups in page order, each with its sub-sections.
     static let groups: [Entry] = [
         Entry(id: .general, items: [.terminal, .shortcuts]),
-        Entry(id: .sessions, items: [.sessionLaunch, .sessionEnd, .instructions, .badges]),
+        Entry(id: .sessions, items: [.sessionLaunch, .sessionEnd, .instructions, .badges, .supervisor]),
         Entry(id: .agents, items: [.agentTools, .agentEngine, .agentNetwork, .agentPage]),
         Entry(id: .review, items: [.reviewWorktrees, .reviewCommand, .scheduledReviews]),
         Entry(id: .appearance, items: [.appearanceMode, .themes, .documents]),
@@ -55,6 +55,7 @@ enum SettingsAnchor: String, CaseIterable, Identifiable {
         case .sessionEnd: "When a session ends"
         case .instructions: "Instructions"
         case .badges: "Badges"
+        case .supervisor: "Supervisor"
         case .agents: "Agents"
         case .agentTools: "Tools"
         case .agentEngine: "Browser engine"
@@ -90,7 +91,7 @@ enum SettingsAnchor: String, CaseIterable, Identifiable {
     var blurb: String {
         switch group {
         case .general: "The terminal, the keyboard and Loom's shortcuts."
-        case .sessions: "How sessions start, what claude is told, and how they are filed."
+        case .sessions: "How sessions start, what claude is told, how they are filed, and the supervisor that watches them."
         case .agents: "What the agents may use, and the browser they drive."
         case .review: "Pull request reviews — by hand or on a schedule."
         case .appearance: "Themes for Loom, for Claude Code and for workflow reports."
@@ -566,6 +567,7 @@ struct SettingsPage: View {
                 section(.sessionEnd) { SessionEndActionsSettings(model: model) }
                 section(.instructions) { instructionsCard }
                 section(.badges) { badgesCard }
+                section(.supervisor) { SupervisorSettingsCard(model: model) }
             }
         }
     }

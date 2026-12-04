@@ -593,6 +593,7 @@ public final class AppModel {
             prepareAgentChromium()
             reindexAllSessions()
             startReviewSchedules()
+            startSupervisor()
             loadSessionEndActions()
             workflows.load()
         } catch {
@@ -1166,6 +1167,17 @@ public final class AppModel {
     public internal(set) var autoReviewRun: AutoReviewRun?
     /// Wakes every half minute to start the runs that are due.
     @ObservationIgnored var reviewScheduleClock: Task<Void, Never>?
+
+    // MARK: Session supervisor — the logic lives in SupervisorModel.swift
+
+    /// How often it runs, whether it applies on its own, its prompt.
+    public internal(set) var supervisorSettings = SupervisorSettings()
+    /// The last pass's findings, its proposals waiting on the person, the log.
+    public internal(set) var supervisor = SupervisorState()
+    /// Wakes every half minute to start a pass when one is due.
+    @ObservationIgnored var supervisorClock: Task<Void, Never>?
+    /// Settings asked to open on the supervisor.
+    var supervisorSettingsRequest: UUID?
     var repoCatalogCache: RepoCatalogCache { RepoCatalogCache(directory: supportDirectory) }
 
     public struct PendingClone: Equatable {
