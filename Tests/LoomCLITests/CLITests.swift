@@ -89,6 +89,42 @@ struct CLIParseTests {
         #expect(throws: CLI.ParseError.self) { try CLI.parse(["library", "connector_save"]) }
     }
 
+    @Test("extension verbs (ADR-0031): list, call — `call` may be left out, `ext` stands for extension")
+    func verbesExtension() throws {
+        #expect(try CLI.parse(["extension"]).0 == .extensionList)
+        #expect(try CLI.parse(["ext", "list"]).0 == .extensionList)
+        #expect(try CLI.parse(["extension", "call", "tech-watch", "digest"]).0
+                == .extensionCall(extension: "tech-watch", tool: "digest", argument: ""))
+        #expect(try CLI.parse(["ext", "tech-watch", "search", "swift", "6"]).0
+                == .extensionCall(extension: "tech-watch", tool: "search", argument: "swift 6"))
+        #expect(throws: CLI.ParseError.self) { try CLI.parse(["extension", "call", "tech-watch"]) }
+        #expect(throws: CLI.ParseError.self) { try CLI.parse(["extension", "frobnicate"]) }
+
+        #expect(try CLI.extensionArguments("") == .object([:]))
+        #expect(try CLI.extensionArguments(#"{"limit":3}"#) == .object(["limit": .number(3)]))
+        #expect(try CLI.extensionArguments("mcp") == nil, "a bare value: read from the tool's schema")
+        #expect(throws: CLI.ParseError.self) { try CLI.extensionArguments("{nope") }
+
+        let schema: JSONValue = .object(["type": .string("object"),
+                                         "properties": .object(["query": .object(["type": .string("string")]),
+                                                                "limit": .object(["type": .string("integer")])]),
+                                         "required": .array([.string("query")])])
+        let catalog = APIExtensionListResult(extensions: [APIExtensionInfo(
+            id: "dev.loom.tech-watch", name: "Veille", version: "2", running: true, tools: [
+                APIExtensionTool(name: "search", description: "d", inputSchema: schema, readOnly: true),
+                APIExtensionTool(name: "top", description: "d", inputSchema: .object([
+                    "type": .string("object"),
+                    "properties": .object(["days": .object(["type": .string("number")])])]), readOnly: true),
+            ])])
+        #expect(try CLI.primaryArgument("swift 6", extension: "tech-watch", tool: "search", catalog: catalog)
+                == .object(["query": .string("swift 6")]))
+        #expect(try CLI.primaryArgument("3", extension: "dev.loom.tech-watch", tool: "top", catalog: catalog)
+                == .object(["days": .number(3)]))
+        #expect(throws: CLI.ParseError.self) {
+            try CLI.primaryArgument("x", extension: "tech-watch", tool: "nope", catalog: catalog)
+        }
+    }
+
     @Test("workflow verbs (ADR-0018): the tool by its short name, JSON or its one obvious value")
     func verbesWorkflow() throws {
         #expect(try CLI.parse(["workflow", "get"]).0 == .workflow(.workflowGet, .object([:])))

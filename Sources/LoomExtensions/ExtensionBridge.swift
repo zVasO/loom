@@ -41,6 +41,11 @@ public protocol ExtensionAppServices: AnyObject {
     /// allowed, already saved. Throws `conflict` while another is waiting.
     func requestHosts(_ hosts: [String], from manifest: ExtensionManifest) async throws -> [String]
     func revokeHosts(_ hosts: [String], for extensionID: String) throws
+
+    // ADR-0031 — tools answered to the agents.
+    /// The page's answer to a `tool.call`; false when no call of this
+    /// extension waits under that id.
+    func respondToToolCall(_ response: BridgeToolResponseParams, for extensionID: String) -> Bool
 }
 
 /// The native side of `window.loom` for one extension: decodes a request,
@@ -281,6 +286,13 @@ public final class ExtensionBridge {
             let hosts = try request.decodeParams(BridgeHostsParams.self).validatedHosts()
             try services.revokeHosts(hosts, for: id)
             grantedHosts.removeAll { hosts.contains($0) }
+            return .ok(request.id, BridgeOK())
+
+        case .toolsRespond:
+            let params = try request.decodeParams(BridgeToolResponseParams.self)
+            guard services.respondToToolCall(params, for: id) else {
+                throw BridgeError(.notFound, "no tool call \(params.callId) is waiting (answered, or too late)")
+            }
             return .ok(request.id, BridgeOK())
         }
     }

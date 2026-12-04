@@ -23,6 +23,9 @@ public struct ExtensionPermissions: Codable, Equatable, Sendable {
     public var optionalNetwork: Bool
     /// Text answers from Claude, with the user's Claude Code account (ADR-0015).
     public var claude: [ClaudeAccess]
+    /// Answers the tools its manifest declares (`contributes.tools`) to the
+    /// agents — the `loom` CLI and Loom's MCP server (ADR-0031).
+    public var agents: Bool
 
     public enum SessionAccess: String, Codable, CaseIterable, Sendable {
         /// Titles, states, badges, branches of the sessions — the agents API's projection.
@@ -52,7 +55,7 @@ public struct ExtensionPermissions: Codable, Equatable, Sendable {
 
     public init(network: [String] = [], sessions: [SessionAccess] = [], projects: [ProjectAccess] = [],
                 background: Bool = false, ui: [UIAccess] = [],
-                optionalNetwork: Bool = false, claude: [ClaudeAccess] = []) {
+                optionalNetwork: Bool = false, claude: [ClaudeAccess] = [], agents: Bool = false) {
         self.network = network
         self.sessions = sessions
         self.projects = projects
@@ -60,10 +63,11 @@ public struct ExtensionPermissions: Codable, Equatable, Sendable {
         self.ui = ui
         self.optionalNetwork = optionalNetwork
         self.claude = claude
+        self.agents = agents
     }
 
     private enum CodingKeys: String, CodingKey, CaseIterable {
-        case network, sessions, projects, background, ui, optionalNetwork, claude
+        case network, sessions, projects, background, ui, optionalNetwork, claude, agents
     }
 
     private struct AnyKey: CodingKey {
@@ -78,7 +82,7 @@ public struct ExtensionPermissions: Codable, Equatable, Sendable {
         let known = Set(CodingKeys.allCases.map(\.rawValue))
         if let unknown = raw.allKeys.map(\.stringValue).sorted().first(where: { !known.contains($0) }) {
             throw ManifestError.invalid(field: "permissions", reason:
-                "\"\(unknown)\" is not a permission this Loom knows (network, sessions, projects, background, ui, optionalNetwork, claude)")
+                "\"\(unknown)\" is not a permission this Loom knows (network, sessions, projects, background, ui, optionalNetwork, claude, agents)")
         }
         let container = try decoder.container(keyedBy: CodingKeys.self)
         network = try container.decodeIfPresent([String].self, forKey: .network) ?? []
@@ -89,9 +93,10 @@ public struct ExtensionPermissions: Codable, Equatable, Sendable {
             ui = try container.decodeIfPresent([UIAccess].self, forKey: .ui) ?? []
             optionalNetwork = try container.decodeIfPresent(Bool.self, forKey: .optionalNetwork) ?? false
             claude = try container.decodeIfPresent([ClaudeAccess].self, forKey: .claude) ?? []
+            agents = try container.decodeIfPresent(Bool.self, forKey: .agents) ?? false
         } catch {
             throw ManifestError.invalid(field: "permissions", reason:
-                "sessions takes \"read\" and \"launch\", projects takes \"read\", background and optionalNetwork are true or false, ui takes \"status\" and \"overlay\", claude takes \"complete\"")
+                "sessions takes \"read\" and \"launch\", projects takes \"read\", background, optionalNetwork and agents are true or false, ui takes \"status\" and \"overlay\", claude takes \"complete\"")
         }
     }
 
@@ -107,11 +112,12 @@ public struct ExtensionPermissions: Codable, Equatable, Sendable {
         if !ui.isEmpty { try container.encode(ui, forKey: .ui) }
         if optionalNetwork { try container.encode(optionalNetwork, forKey: .optionalNetwork) }
         if !claude.isEmpty { try container.encode(claude, forKey: .claude) }
+        if agents { try container.encode(agents, forKey: .agents) }
     }
 
     public var isEmpty: Bool {
         network.isEmpty && sessions.isEmpty && projects.isEmpty && !background && ui.isEmpty
-            && !optionalNetwork && claude.isEmpty
+            && !optionalNetwork && claude.isEmpty && !agents
     }
 
     public func validate() throws {
@@ -141,7 +147,8 @@ public struct ExtensionPermissions: Codable, Equatable, Sendable {
             background: background && !granted.background,
             ui: ui.filter { !granted.ui.contains($0) },
             optionalNetwork: optionalNetwork && !granted.optionalNetwork,
-            claude: claude.filter { !granted.claude.contains($0) })
+            claude: claude.filter { !granted.claude.contains($0) },
+            agents: agents && !granted.agents)
     }
 
     /// What both allow — what an extension actually runs with: the manifest
@@ -156,7 +163,8 @@ public struct ExtensionPermissions: Codable, Equatable, Sendable {
             background: background && other.background,
             ui: ui.filter { other.ui.contains($0) },
             optionalNetwork: optionalNetwork && other.optionalNetwork,
-            claude: claude.filter { other.claude.contains($0) })
+            claude: claude.filter { other.claude.contains($0) },
+            agents: agents && other.agents)
     }
 
     /// Both grants together, each entry once.
@@ -169,7 +177,8 @@ public struct ExtensionPermissions: Codable, Equatable, Sendable {
             background: background || other.background,
             ui: ui + other.ui.filter { !ui.contains($0) },
             optionalNetwork: optionalNetwork || other.optionalNetwork,
-            claude: claude + other.claude.filter { !claude.contains($0) })
+            claude: claude + other.claude.filter { !claude.contains($0) },
+            agents: agents || other.agents)
     }
 
     public func allows(_ requirement: BridgeMethod.Requirement) -> Bool {
@@ -181,6 +190,7 @@ public struct ExtensionPermissions: Codable, Equatable, Sendable {
         case .ui(let access): return ui.contains(access)
         case .optionalNetwork: return optionalNetwork
         case .claude(let access): return claude.contains(access)
+        case .agents: return agents
         }
     }
 
@@ -195,6 +205,9 @@ public struct ExtensionPermissions: Codable, Equatable, Sendable {
         }
         if claude.contains(.complete) {
             lines.append("Ask Claude for text answers with your Claude Code account, in the background too — no tools, no files; it counts toward your plan's usage")
+        }
+        if agents {
+            lines.append("Answer your agents (the loom CLI and Loom's MCP tools) with the tools it declares — they read and act on what the extension holds")
         }
         if projects.contains(.read) {
             lines.append("See your projects' names")

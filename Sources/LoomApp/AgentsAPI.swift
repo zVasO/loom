@@ -103,6 +103,8 @@ extension AppModel {
                 return try await handleLibraryRequest(method, request, scope: scope)
             case .questSubmit, .questNote:
                 return try await handleQuestRequest(method, request, scope: scope)
+            case .extensionList, .extensionCall:
+                return try await handleExtensionToolRequest(method, request)
             case .talkPeers, .talkSend:
                 return try handleTalkRequest(method, request, scope: scope)
             case .sectionList:

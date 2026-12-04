@@ -516,3 +516,65 @@ public enum APILimits {
         return nil
     }
 }
+
+// MARK: - Extension tools (ADR-0031)
+
+/// One tool an extension answers to the agents.
+public struct APIExtensionTool: Codable, Equatable, Sendable {
+    public var name: String
+    public var description: String
+    /// JSON Schema of `arguments`.
+    public var inputSchema: JSONValue
+    /// The extension says it only reads.
+    public var readOnly: Bool
+
+    public init(name: String, description: String, inputSchema: JSONValue, readOnly: Bool) {
+        self.name = name
+        self.description = description
+        self.inputSchema = inputSchema
+        self.readOnly = readOnly
+    }
+}
+
+/// An extension with tools, enabled and granted `agents`.
+public struct APIExtensionInfo: Codable, Equatable, Sendable {
+    /// Its id (`dev.loom.tech-watch`); a call may name it by its last part (`tech-watch`).
+    public var id: String
+    public var name: String
+    public var version: String
+    public var description: String?
+    /// Its page is loaded now; otherwise a call loads it first.
+    public var running: Bool
+    public var tools: [APIExtensionTool]
+
+    public init(id: String, name: String, version: String, description: String? = nil,
+                running: Bool, tools: [APIExtensionTool]) {
+        self.id = id
+        self.name = name
+        self.version = version
+        self.description = description
+        self.running = running
+        self.tools = tools
+    }
+}
+
+/// `extension.list`.
+public struct APIExtensionListResult: Codable, Equatable, Sendable {
+    public var extensions: [APIExtensionInfo]
+    public init(extensions: [APIExtensionInfo]) { self.extensions = extensions }
+}
+
+/// `extension.call`: one tool of one extension. The answer is an
+/// `APIToolContent`: a string the tool returned as is, anything else as JSON.
+public struct APIExtensionCallParams: Codable, Equatable, Sendable {
+    /// The extension's id, or its last part when that names one extension.
+    public var `extension`: String
+    public var tool: String
+    public var arguments: JSONValue?
+
+    public init(extension: String, tool: String, arguments: JSONValue? = nil) {
+        self.extension = `extension`
+        self.tool = tool
+        self.arguments = arguments
+    }
+}

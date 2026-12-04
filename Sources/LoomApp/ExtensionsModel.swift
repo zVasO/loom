@@ -148,6 +148,8 @@ final class ExtensionsModel {
     @ObservationIgnored private var theme: BridgeTheme?
     @ObservationIgnored private let alarms: ExtensionAlarmScheduler
     @ObservationIgnored let claudeRunner = ExtensionClaudeRunner()
+    /// Agents' calls waiting on a page's answer (ADR-0031).
+    @ObservationIgnored let toolCalls = ExtensionToolCalls()
     @ObservationIgnored private var overlayTimeout: Task<Void, Never>?
     /// When the user last dismissed each extension's overlay: it may not come
     /// straight back — an extension never keeps the user out of Loom.
@@ -356,6 +358,7 @@ final class ExtensionsModel {
             finishHostRequest([], for: pending)
         }
         claudeRunner.cancel(extensionID: id)
+        toolCalls.cancelAll(for: id)
     }
 
     /// Every page of the extension hears it: its view (or background page)
@@ -474,6 +477,81 @@ final class ExtensionsModel {
         selectedID = id
         host(for: id)
         emit(.command(command), to: id)
+    }
+
+    // MARK: - Tools answered to the agents (ADR-0031)
+
+    /// Every ready extension granted `agents` that declares tools.
+    func agentToolCatalog() -> [APIExtensionInfo] {
+        readyExtensions
+            .filter { $0.effectivePermissions.agents && !$0.manifest.contributes.tools.isEmpty }
+            .map { installed in
+                APIExtensionInfo(
+                    id: installed.id, name: installed.manifest.name, version: installed.manifest.version,
+                    description: installed.manifest.description, running: hosts[installed.id] != nil,
+                    tools: installed.manifest.contributes.tools.map {
+                        APIExtensionTool(name: $0.name, description: $0.description,
+                                         inputSchema: $0.effectiveSchema, readOnly: $0.readOnly == true)
+                    })
+            }
+    }
+
+    /// `dev.loom.tech-watch`, or `tech-watch` when one extension ends so.
+    func resolveExtension(_ reference: String) throws -> InstalledExtension {
+        let wanted = reference.trimmingCharacters(in: .whitespaces).lowercased()
+        if let exact = extensionNamed(wanted) { return exact }
+        let matches = extensions.filter { $0.id.hasSuffix("." + wanted) }
+        guard !matches.isEmpty else {
+            throw APIError(code: .notFound, message: "no extension \(reference) (see loom_extension_list)")
+        }
+        guard matches.count == 1 else {
+            throw APIError(code: .invalidParams, message:
+                "\(reference) names several extensions: \(matches.map(\.id).joined(separator: ", "))")
+        }
+        return matches[0]
+    }
+
+    /// Loads the extension's page when it is not running, hands it the call,
+    /// waits for its answer.
+    func callTool(_ reference: String, tool: String, arguments: JSONValue) async throws -> JSONValue {
+        let installed = try resolveExtension(reference)
+        guard let declared = installed.manifest.contributes.tools.first(where: { $0.name == tool }) else {
+            let names = installed.manifest.contributes.tools.map(\.name)
+            throw APIError(code: .notFound, message: "\(installed.id) has no tool \(tool)"
+                + (names.isEmpty ? "" : " (its tools: \(names.joined(separator: ", ")))"))
+        }
+        guard installed.isReady else {
+            throw APIError(code: .unavailable, message: "\(installed.manifest.name) is disabled or awaits the person's consent")
+        }
+        guard installed.effectivePermissions.agents else {
+            throw APIError(code: .unavailable, message:
+                "\(installed.manifest.name) is not allowed to answer agents (Extensions ▸ approve its permissions)")
+        }
+        guard case .object = arguments else {
+            throw APIError(code: .invalidParams, message: "arguments must be a JSON object")
+        }
+        guard host(for: installed.id) != nil else {
+            throw APIError(code: .unavailable, message: "\(installed.manifest.name) could not be started")
+        }
+        do {
+            return try await toolCalls.call(extensionID: installed.id, tool: declared.name, arguments: arguments) {
+                [weak self] event in self?.emit(event, to: installed.id)
+            }
+        } catch let error as BridgeError {
+            throw APIError(code: Self.apiCode(error.code), message: error.message)
+        }
+    }
+
+    private static func apiCode(_ code: BridgeError.Code) -> APIError.Code {
+        switch code {
+        case .timeout: return .timeout
+        case .conflict: return .conflict
+        case .unavailable: return .unavailable
+        case .invalidParams: return .invalidParams
+        case .notFound: return .notFound
+        case .forbidden: return .forbidden
+        default: return .internalError
+        }
     }
 
     // MARK: - What flows to the pages

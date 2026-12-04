@@ -30,6 +30,32 @@
     return /^[a-z0-9_-]{1,25}$/.test(tag) ? tag : null;
   }
 
+  /** A dev.to tag, or null. @param {string} text */
+  function parseDevtoTag(text) {
+    const tag = text.trim().toLowerCase().replace(/^#/, "");
+    return /^[a-z0-9]{1,30}$/.test(tag) ? tag : null;
+  }
+
+  /** A GitHub language as its search knows it (swift, typescript, c++), or null. @param {string} text */
+  function parseLanguage(text) {
+    const language = text.trim().toLowerCase();
+    return /^[a-z0-9+#.-]{1,30}$/.test(language) ? language : null;
+  }
+
+  /**
+   * What a release says about itself: "breaking" when its notes announce a
+   * break, "majeure" when its version is x.0.0.
+   * @param {string} tag @param {string} body
+   * @returns {string[]}
+   */
+  function releaseMarks(tag, body) {
+    /** @type {string[]} */ const marks = [];
+    if (/breaking[\s_-]*changes?|\bBREAKING\b|⚠️|\bincompatib|\bmigration guide\b/i.test(body)) marks.push("breaking");
+    const version = /(\d+)\.(\d+)(?:\.(\d+))?/.exec(tag);
+    if (version && Number(version[1]) > 0 && version[2] === "0" && (version[3] === undefined || version[3] === "0")) marks.push("majeure");
+    return marks;
+  }
+
   /**
    * A feed address the watch can read: HTTPS, a host name, no credentials.
    * @param {string} text
@@ -86,6 +112,30 @@
         url: "https://www.reddit.com/r/" + subreddit + "/top.json?t=day&limit=25",
         headers: { "User-Agent": "loom-tech-watch/1.0" },
       });
+    }
+    for (const tag of settings.devto.tags) {
+      requests.push({
+        key: "devto:" + tag, kind: "devto", label: "dev.to #" + tag,
+        url: "https://dev.to/api/articles?tag=" + encodeURIComponent(tag) + "&top=2&per_page=20",
+        headers: {},
+      });
+    }
+    if (settings.trending.enabled) {
+      // Repositories born this week that already gather stars: what is rising.
+      const since = new Date(now - 7 * 24 * 3600_000).toISOString().slice(0, 10);
+      const languages = settings.trending.languages.length ? settings.trending.languages : [""];
+      /** @type {Record<string, string>} */
+      const headers = { Accept: "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28" };
+      if (githubToken) headers.Authorization = "Bearer " + githubToken;
+      for (const language of languages) {
+        const query = "created:>" + since + " stars:>=" + settings.trending.minStars + (language ? " language:" + language : "");
+        requests.push({
+          key: "trending" + (language ? ":" + language : ""), kind: "trending",
+          label: "GitHub montants" + (language ? " · " + language : ""),
+          url: "https://api.github.com/search/repositories?q=" + encodeURIComponent(query) + "&sort=stars&order=desc&per_page=15",
+          headers,
+        });
+      }
     }
     if (settings.lobsters.enabled) {
       const tags = settings.lobsters.tags;
@@ -147,13 +197,15 @@
     return present(releases.filter((release) => release && !release.draft).map((release) => {
       const tag = String(release.tag_name || "");
       const name = String(release.name || "").trim();
+      const marks = releaseMarks(tag, String(release.body || ""));
+      if (release.prerelease) marks.push("pre-release");
       return item({
         id: "gh:" + repo + ":" + (release.id ?? tag), source: "github", sourceLabel: repo,
         title: repo + " " + tag + (name && name !== tag ? " — " + name : ""),
         url: release.html_url, author: release.author?.login,
         publishedAt: Date.parse(release.published_at || release.created_at),
         summary: TechWatch.text.markdownToText(release.body),
-        tags: release.prerelease ? ["pre-release"] : undefined,
+        tags: marks.length ? marks : undefined,
       });
     }));
   }
@@ -186,8 +238,35 @@
     })));
   }
 
+  /** dev.to's top articles of a tag. @param {any} json @param {string} tag */
+  function normalizeDevto(json, tag) {
+    const articles = Array.isArray(json) ? json : [];
+    return present(articles.map((article) => item({
+      id: "devto:" + article.id, source: "devto", sourceLabel: "dev.to #" + tag,
+      title: article.title, url: article.url || article.canonical_url,
+      author: article.user?.username, publishedAt: Date.parse(article.published_at || article.created_at),
+      score: Number(article.positive_reactions_count ?? article.public_reactions_count),
+      summary: article.description || "",
+      tags: Array.isArray(article.tag_list) ? article.tag_list : undefined,
+    })));
+  }
+
+  /** GitHub's search: repositories created this week, most starred first. @param {any} json @param {string} label */
+  function normalizeTrending(json, label) {
+    const repos = Array.isArray(json?.items) ? json.items : [];
+    return present(repos.filter((/** @type {any} */ repo) => repo && !repo.fork && !repo.archived).map((/** @type {any} */ repo) => item({
+      id: "trend:" + repo.id, source: "trending", sourceLabel: label,
+      title: String(repo.full_name || "") + (repo.description ? " — " + repo.description : ""),
+      url: repo.html_url, author: repo.owner?.login,
+      publishedAt: Date.parse(repo.created_at), score: Number(repo.stargazers_count),
+      summary: repo.description || "",
+      tags: [repo.language, ...(Array.isArray(repo.topics) ? repo.topics.slice(0, 4) : [])].filter(Boolean),
+    })));
+  }
+
   TechWatch.sources = Object.freeze({
-    parseRepo, parseSubreddit, parseLobstersTag, parseFeedUrl, requestsFor, item,
-    normalizeHN, normalizeGitHubReleases, normalizeReddit, normalizeLobsters,
+    parseRepo, parseSubreddit, parseLobstersTag, parseDevtoTag, parseLanguage, parseFeedUrl, requestsFor, item,
+    releaseMarks, normalizeHN, normalizeGitHubReleases, normalizeReddit, normalizeLobsters, normalizeDevto,
+    normalizeTrending,
   });
 })();

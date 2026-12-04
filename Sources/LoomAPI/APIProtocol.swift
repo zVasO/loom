@@ -146,6 +146,9 @@ public enum APIMethod: String, CaseIterable, Sendable {
     // game it wrote, and notes what a discussion changed.
     case questSubmit = "quest.submit"
     case questNote = "quest.note"
+    // The tools Loom's extensions answer to the agents (ADR-0031).
+    case extensionList = "extension.list"
+    case extensionCall = "extension.call"
 
     /// Drives the session's own browser.
     public var isBrowser: Bool { rawValue.hasPrefix("browser.") }
@@ -158,6 +161,9 @@ public enum APIMethod: String, CaseIterable, Sendable {
 
     /// Writes the review quest of the caller's own PR review session.
     public var isQuest: Bool { rawValue.hasPrefix("quest.") }
+
+    /// Lists or calls the tools of Loom's extensions.
+    public var isExtension: Bool { rawValue.hasPrefix("extension.") }
 
     /// Writes to the sessions the person linked the caller with.
     public var isTalk: Bool { rawValue.hasPrefix("talk.") }
@@ -218,6 +224,8 @@ public enum APIMethod: String, CaseIterable, Sendable {
         case .browserConsole, .browserNetwork, .browserClose: return .seconds(10)
         // A follow-up question: the step answers with a whole turn of claude.
         case .workflowStepAsk: return .seconds(600)
+        // An extension's tool may read the web and ask Claude (up to 3 min).
+        case .extensionCall: return .seconds(240)
         default: return nil
         }
     }

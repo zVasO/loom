@@ -1,0 +1,10 @@
+{
+  "total_count": 2,
+  "items": [
+    { "id": 901, "full_name": "acme/agentd", "html_url": "https://github.com/acme/agentd", "description": "Agents as daemons, with MCP",
+      "stargazers_count": 840, "language": "Rust", "topics": ["agents", "mcp"], "created_at": "2026-10-03T00:00:00Z",
+      "owner": { "login": "acme" }, "fork": false, "archived": false },
+    { "id": 902, "full_name": "someone/fork", "html_url": "https://github.com/someone/fork", "description": "a fork",
+      "stargazers_count": 90, "language": "Go", "created_at": "2026-10-04T00:00:00Z", "owner": { "login": "someone" }, "fork": true }
+  ]
+}

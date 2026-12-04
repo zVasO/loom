@@ -17,12 +17,16 @@
     model: "sonnet",
     maxItems: 40,
     sessionPrompt: "",
+    profile: "",
+    weeklyDay: 1,
     keywords: [],
     muted: [],
     hn: { enabled: true, minPoints: 100, query: "" },
     github: { repos: ["anthropics/claude-code"] },
     reddit: { subreddits: [] },
     lobsters: { enabled: true, tags: [] },
+    devto: { tags: [] },
+    trending: { enabled: true, languages: [], minStars: 50 },
     feeds: [],
   });
 
@@ -30,6 +34,8 @@
   const LANGUAGES = ["fr", "en"];
   /** A session prompt is a few lines: past this, it is cut. */
   const SESSION_PROMPT_MAX = 4000;
+  /** Who the reader is, for Claude: a few lines. */
+  const PROFILE_MAX = 600;
 
   /**
    * @param {unknown} value @param {number} min @param {number} max @param {number} fallback
@@ -68,6 +74,14 @@
     return text.trim() ? text.slice(0, SESSION_PROMPT_MAX).trimEnd() : "";
   }
 
+  /** The reader's profile: lines kept, control characters out, cut. @param {unknown} value */
+  function profileText(value) {
+    if (typeof value !== "string") return "";
+    // eslint-disable-next-line no-control-regex
+    return value.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, "")
+      .trim().slice(0, PROFILE_MAX).trimEnd();
+  }
+
   /** @param {string} text */
   const word = (text) => {
     const trimmed = text.trim().toLowerCase();
@@ -80,6 +94,7 @@
     const sources = TechWatch.sources;
     const hn = source.hn && typeof source.hn === "object" ? source.hn : {};
     const lobsters = source.lobsters && typeof source.lobsters === "object" ? source.lobsters : {};
+    const trending = source.trending && typeof source.trending === "object" ? source.trending : {};
     /** @type {TechWatchTypes.Feed[]} */ const feeds = [];
     for (const feed of Array.isArray(source.feeds) ? source.feeds : []) {
       const parsed = feed && typeof feed.url === "string" ? sources.parseFeedUrl(feed.url) : null;
@@ -94,6 +109,8 @@
       model: MODELS.includes(source.model) ? source.model : DEFAULT_SETTINGS.model,
       maxItems: clampInt(source.maxItems, 5, 60, DEFAULT_SETTINGS.maxItems),
       sessionPrompt: promptTemplate(source.sessionPrompt),
+      profile: profileText(source.profile),
+      weeklyDay: clampInt(source.weeklyDay, -1, 6, DEFAULT_SETTINGS.weeklyDay),
       keywords: stringList(source.keywords, word, 30),
       muted: stringList(source.muted, word, 30),
       hn: {
@@ -111,9 +128,15 @@
         enabled: lobsters.enabled !== false,
         tags: stringList(lobsters.tags, (text) => sources.parseLobstersTag(text), 10),
       },
+      devto: { tags: stringList(source.devto?.tags, (text) => sources.parseDevtoTag(text), 10) },
+      trending: {
+        enabled: trending.enabled !== false,
+        languages: stringList(trending.languages, (text) => sources.parseLanguage(text), 5),
+        minStars: clampInt(trending.minStars, 5, 5000, DEFAULT_SETTINGS.trending.minStars),
+      },
       feeds,
     };
   }
 
-  TechWatch.settings = Object.freeze({ DEFAULT_SETTINGS, MODELS, LANGUAGES, SESSION_PROMPT_MAX, sanitizeSettings });
+  TechWatch.settings = Object.freeze({ DEFAULT_SETTINGS, MODELS, LANGUAGES, SESSION_PROMPT_MAX, PROFILE_MAX, sanitizeSettings });
 })();

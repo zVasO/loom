@@ -114,14 +114,24 @@ test("one round asks every enabled source, with GitHub's token when there is one
                        feeds: [{ url: "https://blog.example.com/feed.xml", host: "blog.example.com", title: "Blog" }] });
   const now = Date.UTC(2026, 9, 6, 8);
   const requests = plain(TW.sources.requestsFor(s, now, "ghp_secret"));
-  assert.deepEqual(requests.map((r) => r.key), ["hn", "github:apple/swift", "reddit:swift", "lobsters", "rss:https://blog.example.com/feed.xml"]);
+  assert.deepEqual(requests.map((r) => r.key), ["hn", "github:apple/swift", "reddit:swift", "trending", "lobsters", "rss:https://blog.example.com/feed.xml"]);
   const hn = new URL(requests[0].url);
   assert.equal(hn.host, "hn.algolia.com");
   assert.equal(hn.searchParams.get("numericFilters"), "created_at_i>" + (now / 1000 - 48 * 3600) + ",points>=50");
   assert.equal(hn.searchParams.get("query"), "agents");
   assert.equal(requests[1].headers.Authorization, "Bearer ghp_secret");
-  assert.equal(requests[3].url, "https://lobste.rs/t/swift,plt.json");
-  assert.equal(plain(TW.sources.requestsFor(settings({ hn: { enabled: false }, lobsters: { enabled: false }, github: { repos: [] } }), now, null)).length, 0);
+  assert.equal(requests[4].url, "https://lobste.rs/t/swift,plt.json");
+  const trending = new URL(requests[3].url);
+  assert.equal(trending.pathname, "/search/repositories");
+  assert.equal(trending.searchParams.get("q"), "created:>2026-09-29 stars:>=50");
+  assert.equal(requests[3].headers.Authorization, "Bearer ghp_secret");
+  assert.equal(plain(TW.sources.requestsFor(settings({ hn: { enabled: false }, lobsters: { enabled: false }, github: { repos: [] },
+                                                       trending: { enabled: false, languages: [], minStars: 50 } }), now, null)).length, 0);
+  const more = plain(TW.sources.requestsFor(settings({ hn: { enabled: false }, lobsters: { enabled: false }, github: { repos: [] },
+                                                       devto: { tags: ["swift"] }, trending: { enabled: true, languages: ["swift", "rust"], minStars: 20 } }), now, null));
+  assert.deepEqual(more.map((r) => r.key), ["devto:swift", "trending:swift", "trending:rust"]);
+  assert.equal(more[0].url, "https://dev.to/api/articles?tag=swift&top=2&per_page=20");
+  assert.match(new URL(more[2].url).searchParams.get("q"), /stars:>=20 language:rust$/);
 });
 
 test("HN: titled stories with http(s) links; a self post points at its discussion", () => {
@@ -248,6 +258,7 @@ test("Claude's answer: fenced JSON read, unknown ids dropped; prose kept as a fa
     headline: "Swift 7 et des agents",
     sections: [{ theme: "Swift", summary: "Swift 7 sort.", itemIds: ["hn:1"] }],
     mustRead: ["hn:2"],
+    actions: [],
   });
   const prose = plain(TW.digest.parseDigestResponse("Désolé, je ne peux pas.", ["hn:1"]));
   assert.equal(prose.fallbackText, "Désolé, je ne peux pas.");
@@ -290,4 +301,142 @@ test("the reader's own session prompt: variables filled, lines with nothing to s
       assert.ok(TW.digest.defaultSessionPrompt(language).includes("{{" + name + "}}"), language + " names " + name);
     }
   }
+});
+
+
+// MARK: - Version 2: new sources, kept articles, search, trends, the week, Markdown
+
+test("dev.to and rising GitHub repositories become items; releases say when they break", () => {
+  const devto = plain(TW.sources.normalizeDevto([
+    { id: 7, title: "Swift 6 concurrency in practice", url: "https://dev.to/a/swift-6", description: "Actors everywhere.",
+      user: { username: "ana" }, published_at: "2026-10-05T10:00:00Z", positive_reactions_count: 120, tag_list: ["swift", "ios"] },
+    { id: 8, title: "no link", url: "javascript:alert(1)" },
+  ], "swift"));
+  assert.deepEqual(devto.map((i) => [i.id, i.sourceLabel, i.score]), [["devto:7", "dev.to #swift", 120]]);
+  assert.deepEqual(devto[0].tags, ["swift", "ios"]);
+  const trending = plain(TW.sources.normalizeTrending({ items: [
+    { id: 1, full_name: "acme/agentd", html_url: "https://github.com/acme/agentd", description: "Agents as daemons",
+      stargazers_count: 840, language: "Rust", topics: ["agents", "mcp"], created_at: "2026-10-03T00:00:00Z", owner: { login: "acme" } },
+    { id: 2, full_name: "x/fork", html_url: "https://github.com/x/fork", fork: true },
+  ] }, "GitHub montants"));
+  assert.deepEqual(trending.map((i) => i.id), ["trend:1"]);
+  assert.equal(trending[0].title, "acme/agentd — Agents as daemons");
+  assert.deepEqual(trending[0].tags, ["Rust", "agents", "mcp"]);
+  assert.deepEqual(plain(TW.sources.releaseMarks("v2.0.0", "## ⚠️ Breaking changes\n- removed X")), ["breaking", "majeure"]);
+  assert.deepEqual(plain(TW.sources.releaseMarks("v1.4.2", "Bug fixes")), []);
+  assert.deepEqual(plain(TW.sources.releaseMarks("3.0", "")), ["majeure"]);
+  assert.equal(TW.sources.parseDevtoTag("#WebDev"), "webdev");
+  assert.equal(TW.sources.parseLanguage("C++"), "c++");
+  assert.equal(TW.sources.parseLanguage("bad lang!"), null);
+});
+
+test("version 2 settings: profile, weekly day, dev.to tags and rising repositories, all checked", () => {
+  const cleaned = plain(TW.settings.sanitizeSettings({
+    profile: "  Je fais du Swift.\r\nEt des agents.\u0007  ", weeklyDay: 9,
+    devto: { tags: ["#Swift", "bad tag"] }, trending: { enabled: false, languages: ["Rust", "?"], minStars: 1 },
+  }));
+  assert.equal(cleaned.profile, "Je fais du Swift.\nEt des agents.");
+  assert.equal(cleaned.weeklyDay, 6);
+  assert.deepEqual(cleaned.devto.tags, ["swift"]);
+  assert.deepEqual(cleaned.trending, { enabled: false, languages: ["rust"], minStars: 5 });
+  const defaults = plain(TW.settings.sanitizeSettings(null));
+  assert.equal(defaults.weeklyDay, 1, "Monday by default");
+  assert.equal(defaults.trending.enabled, true);
+  assert.equal(TW.settings.sanitizeSettings({ profile: "x".repeat(2000) }).profile.length, TW.settings.PROFILE_MAX);
+});
+
+test("the weekly synthesis is due once its slot passed, never before the watch ran, never when off", () => {
+  const monday = (day, hour) => new Date(2026, 9, day, hour, 0).getTime(); // 2026-10-05 is a Monday
+  assert.equal(new Date(monday(5, 9)).getDay(), 1);
+  const s = settings({ weeklyDay: 1 });
+  assert.equal(TW.schedule.lastWeeklySlot(monday(7, 12), 1, 8, 0), monday(5, 8));
+  assert.equal(TW.schedule.lastWeeklySlot(monday(5, 7), 1, 8, 0), new Date(2026, 8, 28, 8, 0).getTime(), "before 8:00: last week's");
+  assert.equal(TW.schedule.isWeeklyDue(monday(5, 9), s, null, monday(1, 8)), true);
+  assert.equal(TW.schedule.isWeeklyDue(monday(5, 9), s, monday(5, 8) + 1000, monday(1, 8)), false, "done this week");
+  assert.equal(TW.schedule.isWeeklyDue(monday(5, 9), s, null, monday(5, 8) + 1000), false, "started after the slot");
+  assert.equal(TW.schedule.isWeeklyDue(monday(5, 9), settings({ weeklyDay: -1 }), null, monday(1, 8)), false, "off");
+  assert.equal(TW.schedule.isWeeklyDue(monday(5, 9), s, null, null), false);
+});
+
+test("kept articles survive pruning and the storage budget; search finds every word, accents aside", () => {
+  const now = Date.UTC(2026, 9, 6, 8);
+  const old = { id: "rss:a", source: "rss", sourceLabel: "Blog", title: "Évolution des worktrees", url: "https://b.example/a",
+                summary: "", publishedAt: 0, firstSeenAt: now - 40 * 24 * HOUR, saved: true };
+  const gone = { ...old, id: "rss:b", url: "https://b.example/b", saved: undefined };
+  const pruned = plain(TW.curate.prune([old, gone], now));
+  assert.deepEqual(pruned.map((i) => i.id), ["rss:a"]);
+  const filler = Array.from({ length: 300 }, (_, n) => ({ id: "hn:" + n, source: "hn", sourceLabel: "Hacker News",
+    title: "Item " + n, url: "https://x.example/" + n, summary: "x".repeat(400), publishedAt: now, firstSeenAt: now - n }));
+  const fitted = TW.curate.fitBudget([...filler, old], [], 20_000);
+  assert.ok(plain(fitted.items).some((i) => i.id === "rss:a"), "the kept one goes last");
+
+  const items = [old,
+    { id: "hn:1", source: "hn", sourceLabel: "Hacker News", title: "MCP servers in Swift", url: "https://h.example/1", summary: "A guide",
+      publishedAt: now - HOUR, firstSeenAt: now - HOUR, score: 300, read: true },
+    { id: "devto:2", source: "devto", sourceLabel: "dev.to #swift", title: "Swift macros", url: "https://d.example/2", summary: "about MCP too",
+      publishedAt: now - 3 * 24 * HOUR, firstSeenAt: now - 3 * 24 * HOUR, score: 40 }];
+  const s = settings();
+  assert.deepEqual(plain(TW.curate.search(items, s, now, { query: "evolution" })).map((i) => i.id), ["rss:a"]);
+  assert.deepEqual(plain(TW.curate.search(items, s, now, { query: "mcp swift" })).map((i) => i.id).sort(), ["devto:2", "hn:1"]);
+  assert.deepEqual(plain(TW.curate.search(items, s, now, { query: "mcp", days: 1 })).map((i) => i.id), ["hn:1"]);
+  assert.deepEqual(plain(TW.curate.search(items, s, now, { query: "mcp", unreadOnly: true })).map((i) => i.id), ["devto:2"]);
+  assert.deepEqual(plain(TW.curate.search(items, s, now, { source: "dev.to" })).map((i) => i.id), ["devto:2"]);
+  assert.deepEqual(plain(TW.curate.search(items, s, now, { savedOnly: true })).map((i) => i.id), ["rss:a"]);
+  assert.deepEqual(plain(TW.curate.search(items, settings({ muted: ["macros"] }), now, { query: "swift" })).map((i) => i.id), ["hn:1"]);
+});
+
+test("trends count the reader's keywords and the title words that recur", () => {
+  const now = Date.UTC(2026, 9, 6, 8);
+  const titles = ["Rust agents in production", "Why agents fail", "Agents and MCP", "Swift on the server", "A new MCP spec", "MCP security"];
+  const items = titles.map((title, n) => ({ id: "x:" + n, source: "hn", sourceLabel: "HN", title, url: "https://x.example/" + n,
+    summary: "", publishedAt: now, firstSeenAt: now - n * HOUR }));
+  items.push({ ...items[0], id: "old", title: "Agents agents", firstSeenAt: now - 10 * 24 * HOUR });
+  const report = plain(TW.curate.trends(items, ["mcp", "swift", "kotlin"], now, 7));
+  assert.equal(report.total, 6);
+  assert.deepEqual(report.keywords, [{ term: "mcp", count: 3 }, { term: "swift", count: 1 }]);
+  assert.deepEqual(report.terms, [{ term: "agents", count: 3 }], "mcp is a keyword already; 'the', 'and' are not words");
+});
+
+test("the digest prompt carries the reader's profile outside the articles; actions and watchNext are read back", () => {
+  const now = Date.UTC(2026, 9, 6, 8);
+  const item = { id: "hn:1", source: "hn", sourceLabel: "HN", title: "MCP 2", url: "https://x.example", summary: "", publishedAt: now };
+  const { system, prompt } = TW.digest.buildDigestPrompt([item], { language: "fr", keywords: [], now, profile: "Je fais du Swift." });
+  assert.match(system, /actions/);
+  assert.ok(prompt.indexOf("Je fais du Swift.") < prompt.indexOf("<articles>"), "the profile is the reader's, not the web's");
+  const parsed = plain(TW.digest.parseDigestResponse(JSON.stringify({
+    headline: "h", sections: [{ theme: "t", summary: "s", itemIds: ["hn:1"] }], mustRead: [],
+    actions: [{ itemId: "hn:1", suggestion: "Essayez MCP 2 sur Loom." }, { itemId: "made:up", suggestion: "x" }, { itemId: "hn:1" }],
+    watchNext: ["La spec finale", 3, ""],
+  }), ["hn:1"]));
+  assert.deepEqual(parsed.actions, [{ itemId: "hn:1", suggestion: "Essayez MCP 2 sur Loom." }]);
+  assert.deepEqual(parsed.watchNext, ["La spec finale"]);
+
+  const weekly = TW.digest.buildWeeklyPrompt(
+    [{ id: "d1", createdAt: now, headline: "<script>", sections: [{ theme: "MCP", summary: "s", itemIds: [] }], mustRead: [], items: [] }],
+    [item], { language: "en", keywords: ["mcp"], now });
+  assert.match(weekly.system, /watchNext/);
+  assert.deepEqual(plain(weekly.itemIds), ["hn:1"]);
+  assert.ok(!weekly.prompt.includes("<script>"), "the week's data cannot open a tag");
+});
+
+test("a digest reads as Markdown, links and all — what an agent gets and what the reader copies", () => {
+  const digest = {
+    id: "d1", createdAt: new Date(2026, 9, 6, 8).getTime(), kind: "daily", headline: "MCP partout",
+    sections: [{ theme: "Agents", summary: "Les *agents* gagnent.", itemIds: ["hn:1"] }], mustRead: ["hn:1"],
+    actions: [{ itemId: "hn:1", suggestion: "Branchez MCP." }],
+    items: [{ id: "hn:1", title: "MCP [2]", url: "https://x.example/1", source: "hn", sourceLabel: "HN", discussionUrl: "https://news.ycombinator.com/item?id=1" },
+            { id: "gh:1", title: "claude-code v2", url: "https://github.com/a/b", source: "github", sourceLabel: "a/b" }],
+  };
+  const md = TW.digest.digestToMarkdown(digest, "fr");
+  assert.match(md, /^# Veille techno — 2026-10-06\n/);
+  assert.match(md, /\*\*MCP partout\*\*/);
+  assert.match(md, /## À lire\n\n- \[MCP \\\[2\\\]\]\(https:\/\/x\.example\/1\) · HN · \[discussion\]/);
+  assert.match(md, /Les \\\*agents\\\* gagnent\./);
+  assert.match(md, /## À essayer\n\n- Branchez MCP\. — \[MCP/);
+  assert.match(md, /## Aussi\n\n- \[claude-code v2\]\(https:\/\/github\.com\/a\/b\) · a\/b/);
+  assert.match(TW.digest.digestToMarkdown({ ...digest, kind: "weekly" }, "en"), /^# Weekly tech watch/);
+  const list = TW.digest.itemsToMarkdown("Résultats", [{ ...digest.items[1], summary: "Notes", publishedAt: 0, firstSeenAt: 0, saved: true }], "fr");
+  assert.match(list, /`gh:1`/);
+  assert.match(list, /★/);
+  assert.match(TW.digest.itemsToMarkdown("Rien", [], "fr"), /Aucun article/);
 });

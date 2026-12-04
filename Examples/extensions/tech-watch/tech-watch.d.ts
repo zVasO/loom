@@ -1,6 +1,6 @@
 // Types of the tech watch's modules, shared by its scripts (checked with tsc --checkJs).
 declare namespace TechWatchTypes {
-  type SourceKind = "hn" | "github" | "rss" | "reddit" | "lobsters";
+  type SourceKind = "hn" | "github" | "rss" | "reddit" | "lobsters" | "devto" | "trending";
 
   interface Item {
     id: string;
@@ -30,6 +30,8 @@ declare namespace TechWatchTypes {
   interface StoredItem extends Item {
     firstSeenAt: number;
     read?: boolean;
+    /** Kept by the reader: never pruned (up to 100). */
+    saved?: boolean;
     alsoOn?: AlsoOn[];
   }
 
@@ -47,12 +49,18 @@ declare namespace TechWatchTypes {
     maxItems: number;
     /** The reader's own prompt for "→ session Claude", with {{variables}}; empty: the default one. */
     sessionPrompt: string;
+    /** Who the reader is, in their words — Claude writes for them. */
+    profile: string;
+    /** The weekly synthesis: 0 Sunday … 6 Saturday, -1 none. */
+    weeklyDay: number;
     keywords: string[];
     muted: string[];
     hn: { enabled: boolean; minPoints: number; query: string };
     github: { repos: string[] };
     reddit: { subreddits: string[] };
     lobsters: { enabled: boolean; tags: string[] };
+    devto: { tags: string[] };
+    trending: { enabled: boolean; languages: string[]; minStars: number };
     feeds: Feed[];
   }
 
@@ -76,6 +84,7 @@ declare namespace TechWatchTypes {
     /** When the watch first ran: the first digest waits for the first digest time after it. */
     startedAt: number | null;
     lastDigestAt: number | null;
+    lastWeeklyAt: number | null;
     lastFetchAt: number | null;
     sources: Record<string, SourceStatus>;
   }
@@ -86,10 +95,19 @@ declare namespace TechWatchTypes {
     itemIds: string[];
   }
 
+  interface DigestAction {
+    itemId: string;
+    suggestion: string;
+  }
+
   interface DigestBody {
     headline: string;
     sections: DigestSection[];
     mustRead: string[];
+    /** What the reader could try, each tied to an article. */
+    actions?: DigestAction[];
+    /** The weekly synthesis: what to keep an eye on. */
+    watchNext?: string[];
     /** Claude's text, when it was not the JSON asked for. */
     fallbackText?: string;
   }
@@ -107,12 +125,38 @@ declare namespace TechWatchTypes {
   interface Digest extends DigestBody {
     id: string;
     createdAt: number;
+    /** Absent: a daily digest. */
+    kind?: "daily" | "weekly";
     /** All the items it covered, best first. */
     items: DigestItem[];
     model?: string;
     costUsd?: number;
     /** Why there is no summary: Claude unavailable, too slow… */
     error?: string;
+  }
+
+  interface SearchOptions {
+    query?: string;
+    /** Only the last N days. */
+    days?: number;
+    /** A source kind or label: "hn", "dev.to", "anthropics/claude-code"… */
+    source?: string;
+    savedOnly?: boolean;
+    unreadOnly?: boolean;
+    includeMuted?: boolean;
+    limit?: number;
+  }
+
+  interface TrendEntry {
+    term: string;
+    count: number;
+  }
+
+  interface Trends {
+    days: number;
+    total: number;
+    keywords: TrendEntry[];
+    terms: TrendEntry[];
   }
 
   interface Text {
@@ -128,6 +172,7 @@ declare namespace TechWatchTypes {
     MODELS: string[];
     LANGUAGES: string[];
     SESSION_PROMPT_MAX: number;
+    PROFILE_MAX: number;
     sanitizeSettings(raw: unknown): Settings;
   }
 
@@ -135,6 +180,8 @@ declare namespace TechWatchTypes {
     lastSlotAtOrBefore(now: number, hour: number, minute: number): number;
     nextSlotAfter(now: number, hour: number, minute: number): number;
     isDigestDue(now: number, settings: Settings, since: number | null): boolean;
+    lastWeeklySlot(now: number, weekday: number, hour: number, minute: number): number;
+    isWeeklyDue(now: number, settings: Settings, lastWeeklyAt: number | null, startedAt: number | null): boolean;
     digestWindow(now: number, lastDigestAt: number | null): number;
     MAX_WINDOW: number;
   }
@@ -143,6 +190,9 @@ declare namespace TechWatchTypes {
     parseRepo(text: string): string | null;
     parseSubreddit(text: string): string | null;
     parseLobstersTag(text: string): string | null;
+    parseDevtoTag(text: string): string | null;
+    parseLanguage(text: string): string | null;
+    releaseMarks(tag: string, body: string): string[];
     parseFeedUrl(text: string): { url: string; host: string } | { error: string };
     requestsFor(settings: Settings, now: number, githubToken: string | null): SourceRequest[];
     item(raw: Partial<Item> & { url?: unknown; title?: unknown }): Item | null;
@@ -150,6 +200,8 @@ declare namespace TechWatchTypes {
     normalizeGitHubReleases(json: unknown, repo: string): Item[];
     normalizeReddit(json: unknown, subreddit: string): Item[];
     normalizeLobsters(json: unknown): Item[];
+    normalizeDevto(json: unknown, tag: string): Item[];
+    normalizeTrending(json: unknown, label: string): Item[];
   }
 
   interface Feeds {
@@ -169,11 +221,19 @@ declare namespace TechWatchTypes {
     prune(items: StoredItem[], now: number, limits?: { maxPerSource?: number; maxItems?: number; maxAgeDays?: number }): StoredItem[];
     byteSize(value: unknown): number;
     fitBudget(items: StoredItem[], digests: Digest[], budget: number): { items: StoredItem[]; digests: Digest[] };
+    search(items: StoredItem[], settings: Settings, now: number, options?: SearchOptions): StoredItem[];
+    trends(items: StoredItem[], keywords: string[], now: number, days?: number): Trends;
+    MAX_SAVED: number;
   }
 
   interface DigestModule {
-    buildDigestPrompt(items: Item[], options: { language: "fr" | "en"; keywords: string[]; now: number }):
+    buildDigestPrompt(items: Item[], options: { language: "fr" | "en"; keywords: string[]; now: number; profile?: string }):
       { system: string; prompt: string; itemIds: string[] };
+    buildWeeklyPrompt(digests: Digest[], items: Item[], options: { language: "fr" | "en"; keywords: string[]; now: number; profile?: string }):
+      { system: string; prompt: string; itemIds: string[] };
+    weeklySystemPrompt(language: "fr" | "en"): string;
+    digestToMarkdown(digest: Digest, language: "fr" | "en"): string;
+    itemsToMarkdown(heading: string, items: StoredItem[], language: "fr" | "en"): string;
     parseDigestResponse(text: string, knownIds: string[]): DigestBody;
     /** `template`: the reader's own prompt; absent or blank, the default one for `language`. */
     buildSessionPrompt(item: Item, language: "fr" | "en", template?: string): string;
@@ -183,11 +243,16 @@ declare namespace TechWatchTypes {
     systemPrompt(language: "fr" | "en"): string;
   }
 
-  type ListName = "keywords" | "muted" | "repos" | "subreddits" | "lobstersTags";
+  type ListName = "keywords" | "muted" | "repos" | "subreddits" | "lobstersTags" | "devtoTags" | "languages";
 
   interface ViewActions {
     markRead(id: string): void;
     markAllRead(ids: string[]): void;
+    toggleSaved(id: string): void;
+    copyMarkdown(digest: Digest): Promise<boolean>;
+    runWeekly(): void;
+    /** Redraws the visible view (a filter changed). */
+    rerender(): void;
     sendToSession(item: Item): void;
     updateSettings(edit: (draft: Settings) => void): void;
     /** An error message, or null when done. */
@@ -206,7 +271,7 @@ declare namespace TechWatchTypes {
     state: State;
     grantedHosts: string[];
     declaredHosts: string[];
-    busy: { refresh: boolean; digest: boolean };
+    busy: { refresh: boolean; digest: boolean; weekly: boolean };
     githubTokenSet: boolean;
     /** The latest digest's items not read yet. */
     unreadIds: string[];
@@ -218,7 +283,7 @@ declare namespace TechWatchTypes {
   interface View {
     h(tag: string, props?: object, ...children: unknown[]): HTMLElement;
     renderDigest(container: HTMLElement, context: ViewContext): void;
-    renderItems(container: HTMLElement, context: ViewContext): void;
+    renderItems(container: HTMLElement, context: ViewContext, options?: { force?: boolean }): void;
     renderSettings(container: HTMLElement, context: ViewContext): void;
     ago(then: number, now: number): string;
     when(time: number): string;
