@@ -3,7 +3,7 @@ import LoomCore
 import LoomUI
 import SwiftUI
 
-/// Settings › Sessions › When a session ends (ADR-0028): the actions run
+/// Settings › Sessions › When a session ends (ADR-0029): the actions run
 /// after every session, and what their last runs did.
 struct SessionEndActionsSettings: View {
     let model: AppModel

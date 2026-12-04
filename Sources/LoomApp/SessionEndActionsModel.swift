@@ -3,7 +3,7 @@ import LoomAgents
 import LoomCore
 import LoomPersistence
 
-/// ADR-0028: the actions Loom runs each time a session ends — what Settings
+/// ADR-0029: the actions Loom runs each time a session ends — what Settings
 /// edits, and the headless claude runs that carry them out.
 extension AppModel {
 

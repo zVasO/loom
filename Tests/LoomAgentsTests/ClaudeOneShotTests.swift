@@ -61,7 +61,7 @@ struct ClaudeOneShotTests {
         #expect(try ClaudeOneShot.parse(stdout: Data(json.utf8)).sessionID == "5f0c-xyz")
     }
 
-    @Test("a session-end action (ADR-0028): a copy of the conversation, never saved, with the vault")
+    @Test("a session-end action (ADR-0029): a copy of the conversation, never saved, with the vault")
     func repriseSansTrace() {
         let arguments = ClaudeOneShot.arguments(for: .init(
             prompt: "x", tools: .inherited, resume: "abc", forkWithoutSaving: true,

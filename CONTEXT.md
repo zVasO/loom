@@ -81,7 +81,7 @@ La seconde façon de voir une session dans l'onglet Sessions (ADR-0023) : la con
 _Avoid_ : transcript (c'est l'enregistrement d'un terminal), historique (la liste des sessions passées)
 
 **Action de fin de session** :
-Un prompt, réglé une fois pour toutes dans Réglages › Sessions, que Loom donne à un claude en arrière-plan chaque fois qu'une session se termine (ADR-0028) : claude reprend une copie de la conversation de la session native, sans rien y ajouter, et ne touche qu'aux fichiers du dossier de la session et de celui de l'action (un vault Obsidian, un journal). Deux préréglages : la note Obsidian du ticket, le journal des points bloquants. À ne pas confondre avec la suite mise en file par le bouton ↳ d'une session, qui lance une nouvelle session visible.
+Un prompt, réglé une fois pour toutes dans Réglages › Sessions, que Loom donne à un claude en arrière-plan chaque fois qu'une session se termine (ADR-0029) : claude reprend une copie de la conversation de la session native, sans rien y ajouter, et ne touche qu'aux fichiers du dossier de la session et de celui de l'action (un vault Obsidian, un journal). Deux préréglages : la note Obsidian du ticket, le journal des points bloquants. À ne pas confondre avec la suite mise en file par le bouton ↳ d'une session, qui lance une nouvelle session visible.
 _Avoid_ : hook (les hooks sont ceux de Claude Code, ADR-0005), post-session, tâche de fin
 
 **Reprise** :

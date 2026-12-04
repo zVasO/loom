@@ -2259,7 +2259,7 @@ public final class AppModel {
     /// a follow-up only makes sense for a session alive in this app run.
     public private(set) var followUps: [SessionID: String] = [:]
 
-    // MARK: Session-end actions (ADR-0028) — the logic lives in SessionEndActionsModel.swift
+    // MARK: Session-end actions (ADR-0029) — the logic lives in SessionEndActionsModel.swift
 
     /// The actions run when any session ends, and their recent runs.
     public internal(set) var sessionEndActions = SessionEndActionState()
@@ -3206,7 +3206,7 @@ public final class AppModel {
                 if let next = followUps.removeValue(forKey: closed) {
                     Task { await self.launchSession(prompt: next, in: closedProject) }
                 }
-                // ADR-0028: the global session-end actions, in the background.
+                // ADR-0029: the global session-end actions, in the background.
                 runSessionEndActions(for: closed, endState: update.state)
             } else if let index {
                 sessions[index].state = update.state
