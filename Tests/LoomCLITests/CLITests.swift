@@ -64,6 +64,18 @@ struct CLIParseTests {
         #expect(throws: CLI.ParseError.self) { try CLI.parse(["badge", "list", "--section", "Perso"]) }
     }
 
+    @Test("talk: the peers, and a message to one of them or to all")
+    func discuter() throws {
+        let id = "8E3B1C2A-0000-4000-8000-000000000001"
+        #expect(try CLI.parse(["talk", "peers"]).0 == .talkPeers)
+        #expect(try CLI.parse(["talk", "send", id, "on", "garde", "le", "socket"]).0
+                == .talkSend(to: id, text: "on garde le socket"))
+        #expect(try CLI.parse(["talk", "send", "all", "fini"]).0 == .talkSend(to: nil, text: "fini"))
+        #expect(throws: CLI.ParseError.self) { try CLI.parse(["talk", "send"]) }
+        #expect(throws: CLI.ParseError.self) { try CLI.parse(["talk", "send", id]) }
+        #expect(throws: CLI.ParseError.self) { try CLI.parse(["talk", "frobnicate"]) }
+    }
+
     @Test("library verbs (ADR-0020): the tool by its short name, JSON or its one obvious value")
     func verbesBibliotheque() throws {
         #expect(try CLI.parse(["library", "reference"]).0 == .library(.libraryReference, .object([:])))

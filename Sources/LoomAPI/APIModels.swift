@@ -196,6 +196,81 @@ public struct APISetWorkspaceParams: Codable, Equatable, Sendable {
     }
 }
 
+/// A session the caller talks with (`talk.peers`).
+public struct APITalkPeer: Codable, Equatable, Sendable {
+    public var id: String
+    public var title: String
+    /// Its state's raw value: working, idle, needs_input…
+    public var state: String
+    public var project: String?
+    public var branch: String?
+    public init(id: String, title: String, state: String, project: String? = nil, branch: String? = nil) {
+        self.id = id
+        self.title = title
+        self.state = state
+        self.project = project
+        self.branch = branch
+    }
+}
+
+/// One talk the caller is in.
+public struct APITalk: Codable, Equatable, Sendable {
+    public var id: String
+    public var topic: String?
+    public var peers: [APITalkPeer]
+    /// Messages left before the talk pauses; 0: paused, the person resumes it.
+    public var messagesLeft: Int
+    public init(id: String, topic: String?, peers: [APITalkPeer], messagesLeft: Int) {
+        self.id = id
+        self.topic = topic
+        self.peers = peers
+        self.messagesLeft = messagesLeft
+    }
+}
+
+public struct APITalkPeersResult: Codable, Equatable, Sendable {
+    public var talks: [APITalk]
+    public init(talks: [APITalk]) { self.talks = talks }
+}
+
+/// `talk.send`: `to` a session id, several, or omitted / `all` for every peer.
+public struct APITalkSendParams: Codable, Equatable, Sendable {
+    public var to: [String]?
+    public var text: String
+    public init(to: [String]? = nil, text: String) {
+        self.to = to
+        self.text = text
+    }
+
+    /// `to` may come as one string ("all", an id) or a list of ids.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        text = try container.decode(String.self, forKey: .text)
+        if let one = try? container.decodeIfPresent(String.self, forKey: .to) {
+            to = [one]
+        } else {
+            to = try container.decodeIfPresent([String].self, forKey: .to)
+        }
+        if let list = to, list.allSatisfy({ Self.meansAll($0) }) { to = nil }
+    }
+
+    /// "all", "*" or empty: every session of the caller's talks.
+    public static func meansAll(_ ref: String) -> Bool {
+        let text = ref.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return text.isEmpty || text == "all" || text == "*"
+    }
+}
+
+public struct APITalkSendResult: Codable, Equatable, Sendable {
+    /// Who the message goes to (session ids).
+    public var to: [String]
+    public var message: String
+    public init(to: [String], message: String) {
+        self.to = to
+        self.message = message
+    }
+}
+
 /// `loom.version`.
 public struct APIVersion: Codable, Equatable, Sendable {
     public var protocolVersion: Int

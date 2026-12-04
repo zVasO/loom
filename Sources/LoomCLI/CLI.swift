@@ -30,6 +30,10 @@ public enum CLI {
         /// its card then filed in a section.
         case sessionMove(workspace: String?, section: String?)
         case sessions(includeArchived: Bool)
+        /// The sessions the person linked this one with, and a message to
+        /// them (nil: all of them).
+        case talkPeers
+        case talkSend(to: String?, text: String)
         /// One of the session browser's tools (ADR-0014), its parameters as JSON.
         case browser(APIMethod, JSONValue)
         /// A workflow run's tool (ADR-0018), its parameters as JSON.
@@ -92,6 +96,8 @@ public enum CLI {
       loom section up|down <section>        move it in the sidebar
       loom section delete <section>         its workspaces go back where they were
       loom sessions [--archived]            every session (needs --global)
+      loom talk peers                       the sessions the person linked yours with to talk
+      loom talk send <id|all> <text>        write to one of them, or to all
       loom browser <tool> [json|value]      your session's browser: navigate localhost:5173,
                                             snapshot, click e12, press_key Enter… (loom docs)
                                             --out <file> saves a screenshot
@@ -164,6 +170,15 @@ public enum CLI {
                 throw ParseError.invalidArgument("--section goes with `session move none`: a row shows where its workspace shows")
             }
             return (.sessionMove(workspace: own ? nil : target, section: options.section), options)
+        case ("talk", "peers"): return (.talkPeers, options)
+        case ("talk", "send"):
+            let tail = Array(rest.dropFirst())
+            guard let target = tail.first else { throw ParseError.missingArgument("recipient (a session id, or all)") }
+            let text = tail.dropFirst().joined(separator: " ")
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw ParseError.missingArgument("message")
+            }
+            return (.talkSend(to: APITalkSendParams.meansAll(target) ? nil : target, text: text), options)
         case ("badge", "list"): return (.badgeList, options)
         case ("badge", "create"):
             guard let name = rest.dropFirst().first else { throw ParseError.missingArgument("badge name") }
@@ -532,6 +547,10 @@ public enum CLI {
             return try client.call(.sessionSetWorkspace,
                                    APISetWorkspaceParams(sessionId: session, workspace: workspace ?? "none",
                                                          section: section))
+        case .talkPeers:
+            return try client.call(.talkPeers, params: .object([:]))
+        case .talkSend(let to, let text):
+            return try client.call(.talkSend, APITalkSendParams(to: to.map { [$0] }, text: text))
         case .sessions(let includeArchived):
             return try client.call(.sessionsList,
                                    APISessionsListParams(includeArchived: includeArchived ? true : nil))
