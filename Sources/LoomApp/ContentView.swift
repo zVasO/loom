@@ -226,6 +226,10 @@ struct ContentView: View {
             settingsFocus = .scheduledReviews
             tab = .settings
         }
+        .onChange(of: model.supervisorSettingsRequest) {
+            settingsFocus = .supervisor
+            tab = .settings
+        }
         // A session a workflow, a run or the PRs sidebar asked to show — from any tab.
         .onChange(of: model.workflows.sessionToOpen) {
             guard let id = model.workflows.sessionToOpen else { return }
@@ -656,8 +660,22 @@ struct ContentView: View {
         }
 
         // Themes — quick-apply, filterable by name; and the appearance.
-        for family in ThemeStore.shared.families {
-            actions.append(PaletteAction(id: "theme.\(family.name)", icon: "paintpalette",
+        // "Change theme…" shows in the launcher pose and narrows the palette
+        // to them, on the theme in use.
+        let themes = ThemeStore.shared
+        let globalTheme = themes.globalFamilyName
+        let projectTheme = model.selectedProject.flatMap { themes.projectThemeName($0) }
+        actions.append(PaletteAction(id: "act.changeTheme", icon: "paintpalette",
+                                     title: "Change theme…",
+                                     subtitle: projectTheme.map { "\(globalTheme) — this project uses \($0)" }
+                                         ?? "Now \(globalTheme)",
+                                     section: "Actions",
+                                     scope: PaletteScope(section: "Theme", placeholder: "Search themes…",
+                                                         selects: "theme.\(globalTheme)")) {})
+        for family in themes.families {
+            let inUse = family.name == globalTheme
+            actions.append(PaletteAction(id: "theme.\(family.name)",
+                                         icon: inUse ? "checkmark.circle.fill" : "paintpalette",
                                          title: "Set theme: \(family.name)",
                                          subtitle: "\(family.variantLightName) · \(family.variantDarkName)",
                                          section: "Theme") {
@@ -1842,6 +1860,34 @@ struct DraggedSession: Equatable {
     let id: SessionID
     /// The sidebar group the card was taken from (`SessionsView.groupKey`).
     let group: String
+
+    /// The group of a claude row taken out of its workspace's card: no
+    /// card's group, so it reorders nothing — it goes into the card it is
+    /// dropped on, or out of its workspace on a section's title.
+    static let rowGroup = "\u{0}workspace-row"
+    var isRow: Bool { group == Self.rowGroup }
+}
+
+/// A claude row of a workspace, dragged: onto another workspace's card, or a
+/// section's (or its project's) title.
+struct WorkspaceRowDrag: ViewModifier {
+    let enabled: Bool
+    let id: SessionID
+    @Binding var dragged: DraggedSession?
+
+    func body(content: Content) -> some View {
+        if enabled {
+            content
+                .opacity(dragged?.id == id ? 0.35 : 1)
+                .onDrag {
+                    dragged = DraggedSession(id: id, group: DraggedSession.rowGroup)
+                    DragEndWatch.start { dragged = nil }
+                    return NSItemProvider(object: "loom-session:\(id.rawValue.uuidString)" as NSString)
+                }
+        } else {
+            content
+        }
+    }
 }
 
 /// A workspace card dragged into place — only while the list follows the
@@ -1853,6 +1899,8 @@ struct WorkspaceDragModifier: ViewModifier {
     let delegate: SessionReorderDelegate
 
     func body(content: Content) -> some View {
+        // The drop, always: a claude row dragged from another card lands
+        // here whatever the sort.
         if enabled {
             content
                 .onDrag {
@@ -1861,7 +1909,7 @@ struct WorkspaceDragModifier: ViewModifier {
                 }
                 .onDrop(of: [.text], delegate: delegate)
         } else {
-            content
+            content.onDrop(of: [.text], delegate: delegate)
         }
     }
 }
@@ -1872,22 +1920,47 @@ struct SessionReorderDelegate: DropDelegate {
     let target: SessionID
     let group: String
     @Binding var dragged: DraggedSession?
+    /// The card lit up under a dragged claude row (`cardDropKey`).
+    @Binding var targeted: String?
+    /// Live reorder, only while the sort is the user's own.
+    let canReorder: Bool
     let move: (SessionID) -> Void
+    /// Whether a dragged claude row would leave its workspace for this one
+    /// (not this card's own row).
+    let accepts: (SessionID) -> Bool
+    /// A claude row of another workspace, dropped here: it becomes one of this card's.
+    let adopt: (SessionID) -> Void
 
-    private var allowed: Bool { dragged?.group == group }
+    private var allowed: Bool { canReorder && dragged?.group == group }
+    private var adoptable: Bool { dragged.map { $0.isRow && accepts($0.id) } ?? false }
+    private var key: String { SessionReorderDelegate.cardDropKey(target) }
+
+    static func cardDropKey(_ id: SessionID) -> String { "card:" + id.rawValue.uuidString }
 
     func dropEntered(info: DropInfo) {
+        if adoptable { targeted = key }
         guard let dragged, allowed, dragged.id != target else { return }
         move(dragged.id)
     }
 
+    func dropExited(info: DropInfo) {
+        if targeted == key { targeted = nil }
+    }
+
     func dropUpdated(info: DropInfo) -> DropProposal? {
-        DropProposal(operation: allowed ? .move : .forbidden)
+        DropProposal(operation: allowed || adoptable ? .move : .forbidden)
     }
 
     func validateDrop(info: DropInfo) -> Bool { dragged != nil }
 
     func performDrop(info: DropInfo) -> Bool {
+        if targeted == key { targeted = nil }
+        if let row = dragged, row.isRow {
+            let accepted = adoptable
+            dragged = nil
+            if accepted { adopt(row.id) }
+            return accepted
+        }
         let accepted = allowed
         dragged = nil
         return accepted
@@ -2102,6 +2175,8 @@ struct SessionsView: View {
     let onShowProject: (ProjectID?) -> Void
     @State private var renameTarget: SessionID?
     @State private var renameText = ""
+    /// "Talk With…": the session whose sheet is open.
+    @State private var talkRequest: TalkRequest?
     /// Collapsed groups (display only — the sessions keep running).
     @State private var collapsedGroups: Set<String> = []
     /// The card being dragged into a new place, and the group it may not leave.
@@ -2209,7 +2284,8 @@ struct SessionsView: View {
             switch edit {
             case .create(let filing):
                 let section = try model.createWorkspaceSection(named: sectionNameText)
-                if let filing { withAnimation(.hover) { model.fileWorkspace(filing, in: section.id) } }
+                // A claude row of a workspace leaves it: a workspace of its own, there.
+                if let filing { withAnimation(.hover) { model.detachSession(filing, fileIn: section.id) } }
             case .rename(let id):
                 try model.renameWorkspaceSection(id, to: sectionNameText)
             }
@@ -2501,6 +2577,8 @@ struct SessionsView: View {
     private var sidebar: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DefaultTheme.space(14)) {
+                // What the supervisor found waits on top: the sessions that want you.
+                SupervisorSidebarSection(model: model) { selected = .session($0) }
                 HStack(spacing: DefaultTheme.space(6)) {
                     Text("WORKSPACES")
                         .themeFont(size: 10.5, weight: .medium, design: .monospaced, kerning: 0.53)
@@ -2559,7 +2637,7 @@ struct SessionsView: View {
                             group(project.name.uppercased(), projectID: project.id,
                                   key: Self.groupKey(project.id),
                                   onDropSession: { id in
-                                      if model.projectID(ofSession: id) == project.id { model.fileWorkspace(id, in: nil) }
+                                      if model.projectID(ofSession: id) == project.id { model.detachSession(id, fileIn: nil) }
                                   }) {
                                 projectStacks(items: items, group: Self.groupKey(project.id), members: members)
                             }
@@ -2569,7 +2647,7 @@ struct SessionsView: View {
                     if !orphans.isEmpty {
                         group("NO PROJECT", projectID: nil, key: Self.groupKey(nil),
                               onDropSession: { id in
-                                  if model.project(model.projectID(ofSession: id)) == nil { model.fileWorkspace(id, in: nil) }
+                                  if model.project(model.projectID(ofSession: id)) == nil { model.detachSession(id, fileIn: nil) }
                               }) {
                             projectStacks(items: orphans, group: Self.groupKey(nil), members: members)
                         }
@@ -2605,6 +2683,9 @@ struct SessionsView: View {
         }
         .frame(width: 280)
         .background(DefaultTheme.background)
+        .sheet(item: $talkRequest) { request in
+            TalkSheet(model: model, opener: request.id) { talkRequest = nil }
+        }
         .alert("Rename session", isPresented: Binding(
             get: { renameTarget != nil },
             set: { if !$0 { renameTarget = nil } })) {
@@ -2755,10 +2836,15 @@ struct SessionsView: View {
                     },
                     delegate: SessionReorderDelegate(
                         target: item.id, group: group, dragged: $draggedSession,
+                        targeted: $sectionDropTarget, canReorder: canDrag,
                         move: { dragged in
                             withAnimation(.hover) {
                                 model.moveSession(dragged, onto: item.id, within: visible)
                             }
+                        },
+                        accepts: { row in model.workspaceRoot(of: row) != item.id },
+                        adopt: { row in
+                            withAnimation(.hover) { try? model.moveSession(row, intoWorkspace: item.id) }
                         })))
         }
     }
@@ -2838,7 +2924,8 @@ struct SessionsView: View {
                     confirmCloseWorkspace(item, members: members, shells: shells,
                                           dormantShells: dormantShells, panes: panes)
                 },
-                onNewSection: { beginSectionName(.create(filing: item.id)) })
+                onNewSection: { beginSectionName(.create(filing: item.id)) },
+                onTalk: { talkRequest = TalkRequest(id: item.id) })
                 .equatable()
                 .stackChrome(isSelected: cardSelected)
             // One row per child — none at all when the workspace is reduced
@@ -2880,6 +2967,12 @@ struct SessionsView: View {
         .background(DefaultTheme.surface)
         .clipShape(RoundedRectangle(cornerRadius: radius))
         .overlay(RoundedRectangle(cornerRadius: radius).stroke(DefaultTheme.cardBorder, lineWidth: 1))
+        // A claude row of another workspace hovering: this card takes it.
+        .overlay {
+            if sectionDropTarget == SessionReorderDelegate.cardDropKey(item.id) {
+                RoundedRectangle(cornerRadius: radius).stroke(DefaultTheme.accent, lineWidth: 1.5)
+            }
+        }
         // No theme shadow: these are a sidebar's rows, a few points apart —
         // a hard shadow welded each one to the next.
     }
@@ -2976,7 +3069,12 @@ struct SessionsView: View {
             onClose: close)
         .contextMenu {
             Button("Open") { selectClaude(item) }
+            Button("Talk With…") { talkRequest = TalkRequest(id: item.id) }
+                .disabled(item.isDormant || !AppModel.talkCanRead(item.state))
+            TalkMenu(model: model, sessionID: item.id)
             if !isMain {
+                SectionMenu(model: model, sessionID: item.id,
+                            onNewSection: { beginSectionName(.create(filing: item.id)) })
                 Button("Rename…") {
                     renameText = item.title
                     renameTarget = item.id
@@ -2989,7 +3087,9 @@ struct SessionsView: View {
                 }
             }
         }
-        .help(isMain ? "The workspace's claude session" : "A claude session opened in this workspace")
+        .help(isMain ? "The workspace's claude session"
+                     : "A claude session of this workspace: drag it onto another workspace, or onto a section's title to make it a workspace of its own")
+        .modifier(WorkspaceRowDrag(enabled: !isMain, id: item.id, dragged: $draggedSession))
     }
 
     /// SES-04: THE workspace's terminal group — a single row, the tab
@@ -3372,7 +3472,7 @@ struct SessionsView: View {
                            : "Your section: move a workspace here from its menu (Move to), or drag it onto this title")
             .onDrop(of: [.text], delegate: SectionDropDelegate(
                 section: section.id, dragged: $draggedSession, targeted: $sectionDropTarget,
-                file: { id in withAnimation(.hover) { model.fileWorkspace(id, in: section.id) } }))
+                file: { id in withAnimation(.hover) { model.detachSession(id, fileIn: section.id) } }))
             .contextMenu {
                 if isReview {
                     Button("Show PR Sessions with Their Projects") { groupReviews = false }
@@ -3784,6 +3884,21 @@ struct SessionDetailView: View {
                             followUpShown = false
                         }
                     }
+                    // ADR-0028: the global actions of Settings › Sessions, skippable here.
+                    let endActions = model.sessionEndActionCount(badges: item?.badges ?? [])
+                    if endActions > 0 {
+                        Divider().overlay(DefaultTheme.cardBorder)
+                        Toggle(isOn: Binding(
+                            get: { !model.sessionEndSkips.contains(sessionID) },
+                            set: { model.setSkipsSessionEndActions(!$0, for: sessionID) })) {
+                            Text(endActions == 1 ? "…and run my end-of-session action"
+                                 : "…and run my \(endActions) end-of-session actions")
+                                .themeFont(size: 12)
+                                .foregroundStyle(DefaultTheme.primaryText)
+                        }
+                        .toggleStyle(.checkbox)
+                        .help("The actions set in Settings › Sessions › When a session ends")
+                    }
                 }
                 .padding(DefaultTheme.space(14))
                 .background(DefaultTheme.surface)
@@ -4126,28 +4241,71 @@ struct PulsingDot: View {
     }
 }
 
-/// The head of a workspace card: its name, badges and branch — and, on
-/// hover, one icon per kind of thing the workspace can open (claude, a
+/// The head of a workspace card, in three lines: its name; its badges and
+/// branch; one icon per kind of thing the workspace can open (claude, a
 /// terminal, a browser, Git), then the cross that closes the whole
 /// workspace. Its children are the rows below it, each with its cross alone.
-/// "Move to": the sidebar section a workspace is filed in — with its
-/// project, CODE REVIEW, or one of the user's — and a new one on the spot.
+/// "Move to": where a workspace — or one claude session of a workspace — goes.
+/// A workspace's card: filed with its project, in CODE REVIEW or one of the
+/// user's sections, or (alone) made a row of another workspace. A claude row
+/// of a workspace: out of it, a workspace of its own filed with its project
+/// or in a section, or into another workspace.
 struct SectionMenu: View {
     let model: AppModel
     let sessionID: SessionID
     let onNewSection: () -> Void
 
+    /// A claude session shown as a row of another workspace's card.
+    private var isRow: Bool { model.workspaceParent(of: sessionID) != nil }
+
     var body: some View {
-        let current = model.sectionPlacement(of: sessionID)
         Menu("Move to") {
-            choice("With its project", section: nil, current: current)
-            Divider()
-            ForEach(model.workspaceSections.all) { section in
-                choice(section.name, section: section.id, current: current)
+            if isRow {
+                Button("New Workspace") { detach(into: nil) }
+                Divider()
+                ForEach(model.workspaceSections.all) { section in
+                    Button("New Workspace in \(section.name)") { detach(into: section.id) }
+                }
+            } else {
+                let current = model.sectionPlacement(of: sessionID)
+                choice("With its project", section: nil, current: current)
+                Divider()
+                ForEach(model.workspaceSections.all) { section in
+                    choice(section.name, section: section.id, current: current)
+                }
             }
             Divider()
-            Button("New Section…", action: onNewSection)
+            Button(isRow ? "New Workspace in a New Section…" : "New Section…", action: onNewSection)
+            Divider()
+            workspaceMenu
         }
+    }
+
+    /// The other workspaces, by project: the session becomes one of their rows.
+    @ViewBuilder
+    private var workspaceMenu: some View {
+        let held = model.workspaceMembership.members(of: sessionID).count
+        if !isRow, held > 0 {
+            Text("Into a Workspace: move its \(held) other session\(held == 1 ? "" : "s") out first")
+        } else if !isRow, model.hasOwnTabs(sessionID) {
+            Text("Into a Workspace: close its terminals and browsers first")
+        } else {
+            let choices = model.workspaceChoices(for: sessionID)
+            Menu("Into Workspace") {
+                if choices.isEmpty {
+                    Text("No other workspace")
+                }
+                ForEach(choices) { choice in
+                    Button(choice.projectName.map { "\(choice.title) — \($0)" } ?? choice.title) {
+                        withAnimation(.hover) { try? model.moveSession(sessionID, intoWorkspace: choice.id) }
+                    }
+                }
+            }
+        }
+    }
+
+    private func detach(into section: String?) {
+        withAnimation(.hover) { model.detachSession(sessionID, fileIn: section) }
     }
 
     private func choice(_ title: String, section: String?, current: String?) -> some View {
@@ -4183,6 +4341,8 @@ struct SidebarSessionCard: View, Equatable {
     let onClose: () -> Void
     /// "Move to › New Section…": a section named on the spot, the card filed in it.
     var onNewSection: () -> Void = {}
+    /// "Talk With…": the sheet that links its claude with other sessions.
+    var onTalk: () -> Void = {}
     @State private var hovered = false
 
     /// What the card SHOWS decides whether it re-runs; the actions capture
@@ -4208,6 +4368,36 @@ struct SidebarSessionCard: View, Equatable {
         return parts.joined(separator: " · ")
     }
 
+    /// One icon per kind of child, then the workspace's cross — the
+    /// children themselves only carry a cross.
+    @ViewBuilder
+    private var actionButtons: some View {
+        if let collapse {
+            HoverIconButton(systemImage: collapse == .collapse ? "chevron.up" : "chevron.down",
+                            help: collapse == .collapse ? "Reduce this workspace to its title"
+                                                        : "Show this workspace's sessions and tabs",
+                            action: onToggleCollapse)
+        }
+        HoverIconButton(systemImage: "claude",
+                        help: "New claude session in this workspace",
+                        action: onNewClaude)
+        HoverIconButton(systemImage: "terminal",
+                        help: "New terminal in this workspace",
+                        action: onNewTerminal)
+        HoverIconButton(systemImage: "globe",
+                        help: "New browser in this workspace",
+                        action: onOpenBrowser)
+        HoverIconButton(systemImage: "arrow.triangle.branch",
+                        help: "Git: changes, history and diffs",
+                        action: onOpenGit)
+    }
+
+    private var closeButton: some View {
+        HoverIconButton(systemImage: "xmark", help: "Close workspace", action: onClose)
+    }
+
+    /// Three lines: the name, whole; its badges and branch; its actions.
+    /// Compact, one line: the name, the actions on hover.
     var body: some View {
         VStack(alignment: .leading, spacing: DefaultTheme.space(6)) {
             HStack(spacing: DefaultTheme.space(6)) {
@@ -4220,40 +4410,19 @@ struct SidebarSessionCard: View, Equatable {
                     .themeFont(size: 12, weight: .medium)
                     .foregroundStyle(DefaultTheme.primaryText)
                     .lineLimit(1)
-                if !compact { BadgeRow(model: model, badges: item.badges) }
-                Spacer()
-                if hovered {
-                    // One icon per kind of child, then the workspace's cross —
-                    // the children themselves only carry a cross.
+                Spacer(minLength: 0)
+                if compact, hovered {
                     HStack(spacing: DefaultTheme.space(2)) {
-                        if let collapse {
-                            HoverIconButton(systemImage: collapse == .collapse ? "chevron.up" : "chevron.down",
-                                            help: collapse == .collapse ? "Reduce this workspace to its title"
-                                                                        : "Show this workspace's sessions and tabs",
-                                            action: onToggleCollapse)
-                        }
-                        HoverIconButton(systemImage: "claude",
-                                        help: "New claude session in this workspace",
-                                        action: onNewClaude)
-                        HoverIconButton(systemImage: "terminal",
-                                        help: "New terminal in this workspace",
-                                        action: onNewTerminal)
-                        HoverIconButton(systemImage: "globe",
-                                        help: "New browser in this workspace",
-                                        action: onOpenBrowser)
-                        HoverIconButton(systemImage: "arrow.triangle.branch",
-                                        help: "Git: changes, history and diffs",
-                                        action: onOpenGit)
-                        HoverIconButton(systemImage: "xmark",
-                                        help: "Close workspace",
-                                        action: onClose)
+                        actionButtons
+                        closeButton
                     }
-                    // No taller than the title: revealing it never moves the card.
+                    // No taller than the title: revealing it never moves the line.
                     .frame(height: 14)
                 }
             }
-            if !compact, item.branch != nil || projectName != nil || agentBrowsing {
+            if !compact, !item.badges.isEmpty || item.branch != nil || projectName != nil || agentBrowsing {
                 HStack(spacing: DefaultTheme.space(6)) {
+                    BadgeRow(model: model, badges: item.badges)
                     if let projectName {
                         MonoTag(projectName, systemImage: "folder", color: DefaultTheme.mutedText)
                     }
@@ -4270,6 +4439,17 @@ struct SidebarSessionCard: View, Equatable {
                 }
                 .lineLimit(1)
             }
+            if !compact {
+                // Always there, so the card never changes height; quieter
+                // until the pointer is on the card.
+                HStack(spacing: DefaultTheme.space(8)) {
+                    actionButtons
+                    Spacer(minLength: 0)
+                    closeButton
+                }
+                .frame(height: 16)
+                .opacity(hovered ? 1 : 0.55)
+            }
         }
         .padding(.horizontal, DefaultTheme.space(10))
         .padding(.vertical, DefaultTheme.space(compact ? 6 : 10))
@@ -4283,6 +4463,9 @@ struct SidebarSessionCard: View, Equatable {
         .contextMenu {
             BadgeMenu(model: model, sessionID: item.id, current: item.badges)
             SectionMenu(model: model, sessionID: item.id, onNewSection: onNewSection)
+            Button("Talk With…", action: onTalk)
+                .disabled(item.isDormant || !AppModel.talkCanRead(item.state))
+            TalkMenu(model: model, sessionID: item.id)
             Button("Rename…", action: onRename)
             if let collapse {
                 Button(collapse == .collapse ? "Reduce to Title" : "Show Details", action: onToggleCollapse)

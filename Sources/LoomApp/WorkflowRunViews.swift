@@ -65,6 +65,7 @@ struct WorkflowGalleryView: View {
                         .foregroundStyle(DefaultTheme.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
+                arenaCard
                 LazyVGrid(columns: columns, alignment: .leading, spacing: DefaultTheme.space(14)) {
                     ForEach(WorkflowTemplates.all) { template in
                         TemplateCard(template: template,
@@ -89,6 +90,25 @@ struct WorkflowGalleryView: View {
             .padding(DefaultTheme.space(28))
             .frame(maxWidth: .infinity, alignment: .center)
         }
+    }
+
+    /// The arena (ADR-0026), first thing on the page: one task, several
+    /// models, compared — easy to miss as a sidebar section alone.
+    private var arenaCard: some View {
+        HStack(alignment: .center, spacing: DefaultTheme.space(14)) {
+            AppIcon("flag.2.crossed", size: 26).foregroundStyle(DefaultTheme.accent)
+            VStack(alignment: .leading, spacing: DefaultTheme.space(3)) {
+                Text("Arena").themeFont(size: 15, weight: .bold).foregroundStyle(DefaultTheme.primaryText)
+                Text("The same task for 2 to 4 combatants, a model each, on branches of their own. Compare time, cost, diffs and tests — keep the best.")
+                    .themeFont(size: 12).foregroundStyle(DefaultTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: DefaultTheme.space(10))
+            AccentButton("New arena", systemImage: "plus") { model.workflows.arenaRequest = .init() }
+        }
+        .padding(DefaultTheme.space(16))
+        .background(DefaultTheme.surface, in: RoundedRectangle(cornerRadius: DefaultTheme.radius(8)))
+        .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(8)).stroke(DefaultTheme.accent.opacity(0.45), lineWidth: 1))
     }
 }
 

@@ -148,7 +148,7 @@ final class ExtensionsModel {
     @ObservationIgnored private var theme: BridgeTheme?
     @ObservationIgnored private let alarms: ExtensionAlarmScheduler
     @ObservationIgnored let claudeRunner = ExtensionClaudeRunner()
-    /// Agents' calls waiting on a page's answer (ADR-0028).
+    /// Agents' calls waiting on a page's answer (ADR-0031).
     @ObservationIgnored let toolCalls = ExtensionToolCalls()
     @ObservationIgnored private var overlayTimeout: Task<Void, Never>?
     /// When the user last dismissed each extension's overlay: it may not come
@@ -479,7 +479,7 @@ final class ExtensionsModel {
         emit(.command(command), to: id)
     }
 
-    // MARK: - Tools answered to the agents (ADR-0028)
+    // MARK: - Tools answered to the agents (ADR-0031)
 
     /// Every ready extension granted `agents` that declares tools.
     func agentToolCatalog() -> [APIExtensionInfo] {

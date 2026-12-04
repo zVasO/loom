@@ -76,7 +76,7 @@ final class FakeServices: ExtensionAppServices {
     }
     func revokeHosts(_ hosts: [String], for extensionID: String) throws { revoked.append(hosts) }
 
-    // ADR-0028.
+    // ADR-0031.
     var toolResponses: [BridgeToolResponseParams] = []
     var waitingCallIds: Set<String> = []
     func respondToToolCall(_ response: BridgeToolResponseParams, for extensionID: String) -> Bool {

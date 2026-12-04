@@ -3,7 +3,7 @@ import LoomExtensions
 import LoomAPI
 import Foundation
 
-// ADR-0028 — tools an extension answers to the agents: what the manifest may
+// ADR-0031 — tools an extension answers to the agents: what the manifest may
 // declare, the grant that serves them, the bridge's `tools.respond`, and the
 // calls waiting on a page (each resolves once: answer, deadline, teardown).
 

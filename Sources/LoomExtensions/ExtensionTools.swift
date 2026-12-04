@@ -1,7 +1,7 @@
 import Foundation
 import LoomAPI
 
-// ADR-0028: tools an extension answers to the agents. The manifest declares
+// ADR-0031: tools an extension answers to the agents. The manifest declares
 // them (`contributes.tools`), the user grants `"agents": true`, an agent calls
 // one through the API (`extension.call`, `loom extension call`, the MCP tool
 // `loom_extension_call`); Loom hands the page a `tool.call` event and waits

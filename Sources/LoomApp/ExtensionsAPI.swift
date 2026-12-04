@@ -116,7 +116,7 @@ extension AppModel: ExtensionAppServices {
         try extensions.revokeHostsAsked(hosts, for: extensionID)
     }
 
-    // ADR-0028: tools answered to the agents.
+    // ADR-0031: tools answered to the agents.
 
     public func respondToToolCall(_ response: BridgeToolResponseParams, for extensionID: String) -> Bool {
         extensions.toolCalls.respond(response, from: extensionID)

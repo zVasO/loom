@@ -162,7 +162,7 @@ declare namespace Loom {
     "overlay.dismissed": { reason: "user" | "timeout" | "extension" | "replaced"; page: string };
     /** The user revoked hosts in Settings; `granted` is what is left. */
     "network.changed": { granted: string[] };
-    /** An agent called one of the tools the manifest declares (ADR-0028). `loom.tools.handle` answers it. */
+    /** An agent called one of the tools the manifest declares (ADR-0031). `loom.tools.handle` answers it. */
     "tool.call": { callId: string; name: string; arguments: Record<string, unknown> };
   }
 

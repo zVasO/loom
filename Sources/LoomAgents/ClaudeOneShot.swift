@@ -44,12 +44,20 @@ public enum ClaudeOneShot {
         /// With inherited tools: `--resume <id>` — a follow-up in the
         /// conversation a previous run reported (`Result.sessionID`).
         public var resume: String?
+        /// With `resume`: `--fork-session --no-session-persistence` — the run
+        /// reads the conversation and adds nothing to it, nor a copy on disk
+        /// (a session-end action, ADR-0028).
+        public var forkWithoutSaving: Bool
+        /// With inherited tools: `--add-dir` — folders the run may read and
+        /// write besides `workingDirectory`.
+        public var additionalDirectories: [String]
 
         public init(prompt: String, systemPrompt: String? = nil, model: String? = nil,
                     tools: ToolAccess = .none, timeout: TimeInterval = 120,
                     workingDirectory: URL? = nil, maxOutputBytes: Int = 4 << 20,
                     appendSystemPrompt: String? = nil, mcpConfig: String? = nil,
-                    strictMCPConfig: Bool = false, allowedTools: [String] = [], resume: String? = nil) {
+                    strictMCPConfig: Bool = false, allowedTools: [String] = [], resume: String? = nil,
+                    forkWithoutSaving: Bool = false, additionalDirectories: [String] = []) {
             self.prompt = prompt
             self.systemPrompt = systemPrompt
             self.model = model
@@ -62,6 +70,8 @@ public enum ClaudeOneShot {
             self.strictMCPConfig = strictMCPConfig
             self.allowedTools = allowedTools
             self.resume = resume
+            self.forkWithoutSaving = forkWithoutSaving
+            self.additionalDirectories = additionalDirectories
         }
     }
 
@@ -165,6 +175,15 @@ public enum ClaudeOneShot {
             }
             if let resume = request.resume?.trimmingCharacters(in: .whitespacesAndNewlines), !resume.isEmpty {
                 arguments += ["--resume", resume]
+                if request.forkWithoutSaving {
+                    arguments += ["--fork-session", "--no-session-persistence"]
+                }
+            }
+            let directories = request.additionalDirectories
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            for directory in directories {
+                arguments += ["--add-dir", directory]
             }
         }
         if let model = request.model, !model.isEmpty {

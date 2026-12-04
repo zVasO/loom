@@ -30,12 +30,20 @@ Un shell libre supplémentaire ouvert dans le même worktree qu'une session.
 _Avoid_ : onglet (terme UI, pas domaine)
 
 **Workspace** :
-La carte d'une session dans l'onglet Sessions : son nom, ses badges, sa branche en tête, puis une ligne par enfant — la session claude d'origine, les autres sessions claude ouvertes dans le même worktree, ses terminaux secondaires, ses navigateurs, le navigateur de l'agent, son onglet Git. L'en-tête porte, au survol, une icône par type d'enfant à ouvrir et la croix qui ferme tout le workspace ; un enfant ne porte que sa croix. Les workspaces se regroupent par dossier (projet) ou en une seule liste, et se trient à la main (glisser), par date de création ou par nom — CODE REVIEW suit le même choix.
+La carte d'une session dans l'onglet Sessions : son nom, ses badges, sa branche en tête, puis une ligne par enfant — la session claude d'origine, les autres sessions claude ouvertes dans le même worktree, ses terminaux secondaires, ses navigateurs, le navigateur de l'agent, son onglet Git. L'en-tête porte, au survol, une icône par type d'enfant à ouvrir et la croix qui ferme tout le workspace ; un enfant ne porte que sa croix. L'en-tête tient en trois lignes : le nom, les badges et la branche, puis les actions (une icône par type d'enfant, la croix à droite). Une session claude d'un workspace peut le quitter : glissée sur une autre carte, ou par « Move to › Into Workspace », elle devient une ligne de cet autre workspace (elle garde son dossier et sa branche) ; glissée sur le titre d'une section ou de son projet, ou par « Move to › New Workspace », elle devient un workspace à elle, rangé là. Un workspace seul (sans autre session, terminal ni navigateur) peut aussi entrer dans un autre. API : `session.setWorkspace`, `loom session move`. Les workspaces se regroupent par dossier (projet) ou en une seule liste, et se trient à la main (glisser), par date de création ou par nom — CODE REVIEW suit le même choix.
 _Avoid_ : pile, stack (anciens noms de la carte), projet (le projet est le dossier)
+
+**Discussion** :
+Un lien que l'utilisateur ouvre entre des sessions claude (clic droit sur une session › « Talk With… », ADR-0028) : une fenêtre liste toutes les sessions claude comme les cartes workspace (par projet, le nom, les badges et la branche du workspace, puis ses sessions) ; il en choisit une ou plusieurs et, s'il veut, un sujet. Loom présente les sessions les unes aux autres dans leur saisie, puis chacune écrit aux autres par l'outil `loom_talk_send` (`loom talk send`) ; Loom tape le message chez la destinataire une fois son tour fini, jamais par-dessus une demande de permission. Une discussion se met en pause après 20 messages ; « Talks › Resume » en redonne 20, « End Talk » la ferme. Une session ne peut écrire qu'aux sessions avec lesquelles l'utilisateur l'a liée.
+_Avoid_ : chat (la vue conversation est autre chose), canal, conversation (une conversation est celle d'une session native)
 
 **Section** :
 Un bloc de l'onglet Sessions, sous les projets, où l'on range des workspaces : CODE REVIEW, celle de Loom (les sessions nées de l'onglet PR y vont d'elles-mêmes), et celles que l'utilisateur crée, renomme, réordonne et supprime. Un workspace y est rangé par le menu « Move to » de sa carte, en le glissant sur le titre d'une section (tri manuel), ou par l'API (`session.setSection`, `loom section set`) ; rangé à la main, il y reste, même une revue que CODE REVIEW prendrait. Supprimer une section ne ferme rien : ses workspaces retournent où les règles les mettent. Un rangement d'affichage, comme un badge.
 _Avoid_ : bloc (« bloc » désigne déjà les blocs de workflow, ADR-0020), dossier, groupe (le groupe est celui d'un projet)
+
+**Superviseur** :
+Une session claude que Loom réveille toutes les X minutes (Réglages › Sessions › Supervisor, ADR-0030) pour passer les sessions en revue : laquelle attend l'utilisateur, laquelle attend un tiers (la PO sur un ticket) et si la réponse est arrivée. Il propose aussi des noms et des sections ; ses propositions s'appliquent au clic, ou d'elles-mêmes en mode automatique. Il lit, ne tape jamais dans une autre session.
+_Avoid_ : agent de fond, daemon, watcher
 
 **Worktree** :
 Checkout Git isolé créé pour une session, sur sa propre branche. Détruit ou conservé indépendamment de la session.
@@ -71,6 +79,10 @@ _Avoid_ : log, historique (« historique » = la liste des sessions passées)
 **Vue conversation** :
 La seconde façon de voir une session dans l'onglet Sessions (ADR-0023) : la conversation de sa session native en messages — Markdown rendu, appels d'outils repliés, champ de réponse —, lue dans le fichier `.jsonl` que l'agent tient lui-même. L'autre est son terminal, où l'agent tourne et où l'on répond à ses demandes de permission ; « Terminal | Chat » passe de l'une à l'autre. Ce qu'on y écrit est tapé dans le terminal.
 _Avoid_ : transcript (c'est l'enregistrement d'un terminal), historique (la liste des sessions passées)
+
+**Action de fin de session** :
+Un prompt, réglé une fois pour toutes dans Réglages › Sessions, que Loom donne à un claude en arrière-plan chaque fois qu'une session se termine (ADR-0028) : claude reprend une copie de la conversation de la session native, sans rien y ajouter, et ne touche qu'aux fichiers du dossier de la session et de celui de l'action (un vault Obsidian, un journal). Deux préréglages : la note Obsidian du ticket, le journal des points bloquants. À ne pas confondre avec la suite mise en file par le bouton ↳ d'une session, qui lance une nouvelle session visible.
+_Avoid_ : hook (les hooks sont ceux de Claude Code, ADR-0005), post-session, tâche de fin
 
 **Reprise** :
 Relance d'une session `interrupted` via le mécanisme natif de l'agent (ex. `claude --resume <session native>`).
@@ -168,7 +180,7 @@ Une page web tierce (HTML/JS/CSS) que Loom affiche dans l'onglet Extensions, iso
 _Avoid_ : plugin, add-on, intégration
 
 **Outil d'extension** :
-Une action qu'une extension déclare dans son manifeste (`contributes.tools`) et que les agents appellent par la CLI (`loom extension call`) ou le MCP de Loom (`loom_extension_call`) ; Loom la passe à la page, qui répond (ADR-0028). Demande la permission `agents`.
+Une action qu'une extension déclare dans son manifeste (`contributes.tools`) et que les agents appellent par la CLI (`loom extension call`) ou le MCP de Loom (`loom_extension_call`) ; Loom la passe à la page, qui répond (ADR-0031). Demande la permission `agents`.
 _Avoid_ : commande (celle de ⌘K, pour l'utilisateur), outil MCP (le générique de Loom qui les porte)
 
 **Manifeste** :

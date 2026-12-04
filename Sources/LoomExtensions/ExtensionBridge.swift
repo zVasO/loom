@@ -42,7 +42,7 @@ public protocol ExtensionAppServices: AnyObject {
     func requestHosts(_ hosts: [String], from manifest: ExtensionManifest) async throws -> [String]
     func revokeHosts(_ hosts: [String], for extensionID: String) throws
 
-    // ADR-0028 — tools answered to the agents.
+    // ADR-0031 — tools answered to the agents.
     /// The page's answer to a `tool.call`; false when no call of this
     /// extension waits under that id.
     func respondToToolCall(_ response: BridgeToolResponseParams, for extensionID: String) -> Bool

@@ -242,6 +242,10 @@ public final class AppModel {
     /// Multi-agent workflows (ADR-0017): the library and the runs.
     let workflows: WorkflowsModel
 
+    /// Talks the person opened between claude sessions ("Talk With…"):
+    /// who may write to whom, and the messages waiting for their recipient.
+    let talkCenter = TalkCenter()
+
     /// The agents API's global token (ADR-0010), read from `api-token` in the
     /// support directory; nil when the file could not be created.
     public private(set) var apiToken: String?
@@ -593,6 +597,8 @@ public final class AppModel {
             prepareAgentChromium()
             reindexAllSessions()
             startReviewSchedules()
+            startSupervisor()
+            loadSessionEndActions()
             workflows.load()
         } catch {
             if case IPCError.anotherInstanceRunning = error {
@@ -695,11 +701,9 @@ public final class AppModel {
             workspaceSections.prune(keeping: known)
             if workspaceSections != sectionsBefore { saveWorkspaceSections() }
             // A member whose session or workspace is gone for good leaves the map.
-            let staleMembers = workspaceMembers.filter { !known.contains($0.key) || !known.contains($0.value) }
-            if !staleMembers.isEmpty {
-                for id in staleMembers.keys { workspaceMembers.removeValue(forKey: id) }
-                saveWorkspaceMembers()
-            }
+            let membersBefore = workspaceMembership
+            workspaceMembership.prune(keeping: known)
+            if workspaceMembership != membersBefore { saveWorkspaceMembers() }
         }
         if selectedProject == nil { selectedProject = lastOpenedProject ?? projects.first?.id }
         resolveProjectRepoNames()
@@ -1167,6 +1171,17 @@ public final class AppModel {
     public internal(set) var autoReviewRun: AutoReviewRun?
     /// Wakes every half minute to start the runs that are due.
     @ObservationIgnored var reviewScheduleClock: Task<Void, Never>?
+
+    // MARK: Session supervisor — the logic lives in SupervisorModel.swift
+
+    /// How often it runs, whether it applies on its own, its prompt.
+    public internal(set) var supervisorSettings = SupervisorSettings()
+    /// The last pass's findings, its proposals waiting on the person, the log.
+    public internal(set) var supervisor = SupervisorState()
+    /// Wakes every half minute to start a pass when one is due.
+    @ObservationIgnored var supervisorClock: Task<Void, Never>?
+    /// Settings asked to open on the supervisor.
+    var supervisorSettingsRequest: UUID?
     var repoCatalogCache: RepoCatalogCache { RepoCatalogCache(directory: supportDirectory) }
 
     public struct PendingClone: Equatable {
@@ -2244,6 +2259,24 @@ public final class AppModel {
     /// a follow-up only makes sense for a session alive in this app run.
     public private(set) var followUps: [SessionID: String] = [:]
 
+    // MARK: Session-end actions (ADR-0028) — the logic lives in SessionEndActionsModel.swift
+
+    /// The actions run when any session ends, and their recent runs.
+    public internal(set) var sessionEndActions = SessionEndActionState()
+    /// Sessions the user told to end without them (the follow-up popover).
+    /// In-memory, as the follow-ups: it only means something for a live session.
+    public internal(set) var sessionEndSkips: Set<SessionID> = []
+
+    /// A session's record, for the session-end actions.
+    func sessionEndRecord(_ id: SessionID) -> SessionRecord? {
+        (try? store?.session(id: id)) ?? nil
+    }
+
+    /// The folder a session worked in, if it is still there.
+    func sessionDirectory(for record: SessionRecord) -> URL? {
+        workingDirectory(worktreePath: record.worktreePath, project: project(record.projectID))
+    }
+
     public func setFollowUp(_ prompt: String?, for id: SessionID) {
         let cleaned = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if cleaned.isEmpty {
@@ -2500,7 +2533,7 @@ public final class AppModel {
     /// worktree, its card), keyed by their own id → the workspace's parent
     /// session. A display link, kept across launches: the member stays a
     /// session of its own — its record, its conversation, its Resume.
-    public private(set) var workspaceMembers: [SessionID: SessionID] = {
+    public internal(set) var workspaceMembership: WorkspaceMembers = {
         let raw = (UserDefaults.standard.dictionary(forKey: "loom.workspace.members") as? [String: String]) ?? [:]
         var members: [SessionID: SessionID] = [:]
         for (child, parent) in raw {
@@ -2508,10 +2541,13 @@ public final class AppModel {
                 members[SessionID(c)] = SessionID(p)
             }
         }
-        return members
+        return WorkspaceMembers(members)
     }()
 
-    private func saveWorkspaceMembers() {
+    /// Member session → the workspace's root session.
+    public var workspaceMembers: [SessionID: SessionID] { workspaceMembership.parents }
+
+    func saveWorkspaceMembers() {
         let raw = Dictionary(uniqueKeysWithValues: workspaceMembers.map {
             ($0.key.rawValue.uuidString, $0.value.rawValue.uuidString)
         })
@@ -2525,7 +2561,7 @@ public final class AppModel {
 
     /// The member leaves its workspace's card (archived, or its workspace gone).
     public func forgetWorkspaceMember(_ id: SessionID) {
-        guard workspaceMembers.removeValue(forKey: id) != nil else { return }
+        guard workspaceMembership.detach(id) else { return }
         saveWorkspaceMembers()
     }
 
@@ -2573,7 +2609,7 @@ public final class AppModel {
             // Filed before it is listed: the sidebar never shows it as a card
             // of its own. (Not before the launch: a reload meanwhile would
             // prune a member it does not know yet.)
-            workspaceMembers[id] = workspaceID
+            workspaceMembership.add(id, to: workspaceID)
             saveWorkspaceMembers()
             await cacheSurface(for: id)
             tokenRegistry.register(token: token, session: id)
@@ -3170,6 +3206,8 @@ public final class AppModel {
                 if let next = followUps.removeValue(forKey: closed) {
                     Task { await self.launchSession(prompt: next, in: closedProject) }
                 }
+                // ADR-0028: the global session-end actions, in the background.
+                runSessionEndActions(for: closed, endState: update.state)
             } else if let index {
                 sessions[index].state = update.state
             }

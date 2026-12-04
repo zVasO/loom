@@ -24,7 +24,7 @@ public struct ExtensionPermissions: Codable, Equatable, Sendable {
     /// Text answers from Claude, with the user's Claude Code account (ADR-0015).
     public var claude: [ClaudeAccess]
     /// Answers the tools its manifest declares (`contributes.tools`) to the
-    /// agents — the `loom` CLI and Loom's MCP server (ADR-0028).
+    /// agents — the `loom` CLI and Loom's MCP server (ADR-0031).
     public var agents: Bool
 
     public enum SessionAccess: String, Codable, CaseIterable, Sendable {

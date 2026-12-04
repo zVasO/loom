@@ -21,7 +21,7 @@ qui parle à Loom par `window.loom`. Deux exemples complets et commentés :
 Le pourquoi et les limites de sécurité : [ADR-0011](adr/0011-extensions-web-isolees.md),
 [ADR-0012](adr/0012-extensions-arriere-plan-alarmes-barre-et-ecran.md),
 [ADR-0015](adr/0015-extensions-claude-et-hotes-a-la-demande.md) et
-[ADR-0028](adr/0028-outils-d-extension-pour-les-agents.md).
+[ADR-0031](adr/0031-outils-d-extension-pour-les-agents.md).
 
 ## En cinq minutes
 

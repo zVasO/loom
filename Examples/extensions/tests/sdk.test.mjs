@@ -209,7 +209,7 @@ test("the new namespaces are frozen like the others", () => {
   assert.ok(Object.isFrozen(page.loom.network));
 });
 
-test("tools (ADR-0028): a tool.call runs its handler and answers tools.respond — a result, or the error", async () => {
+test("tools (ADR-0031): a tool.call runs its handler and answers tools.respond — a result, or the error", async () => {
   const page = makePage({ reply: answer({ ok: true }) });
   const seen = [];
   page.loom.tools.handle("search", (args, call) => {

@@ -115,7 +115,7 @@ struct APIProtocolTests {
             #expect(APIToolCatalog.spec(for: method).resultFormat == .content)
         }
         for method in APIMethod.allCases where !method.isBrowser {
-            #expect(method.allowsGlobalScope == !(method.isWorkflow || method.isQuest))
+            #expect(method.allowsGlobalScope == !(method.isWorkflow || method.isQuest || method.isTalk))
             #expect(APIToolCatalog.spec(for: method).resultFormat
                     == (method == .libraryReference || method == .extensionCall ? .content : .json))
         }
@@ -171,7 +171,7 @@ struct APIProtocolTests {
         #expect(APIToolCatalog.tools(browser: true).contains { $0.method == .questNote })
     }
 
-    @Test("the extension tools (ADR-0028): every session lists them, any token; a call is never pre-approved")
+    @Test("the extension tools (ADR-0031): every session lists them, any token; a call is never pre-approved")
     func outilsDExtension() throws {
         let methods = APIMethod.allCases.filter(\.isExtension)
         #expect(methods == [.extensionList, .extensionCall])
@@ -220,6 +220,46 @@ struct APIProtocolTests {
                                     params: .object(["section": .string("code-review")]))
             .decodeParams(APISetSectionParams.self)
         #expect(params.section == "code-review" && params.sessionId == nil)
+    }
+
+    @Test("moving a session between workspaces: listed, runs without asking, `none` means a workspace of its own")
+    func outilDeplacerSession() throws {
+        let names = APIToolCatalog.tools(browser: false, library: false).map(\.name)
+        #expect(names.contains("loom_session_set_workspace"))
+        #expect(APIToolCatalog.spec(for: .sessionSetWorkspace).preapprovable)
+        #expect(APIMethod.sessionSetWorkspace.allowsGlobalScope && !APIMethod.sessionSetWorkspace.requiresGlobalScope)
+        let params = try APIRequest(id: "r", method: .sessionSetWorkspace,
+                                    params: .object(["workspace": .string("none"), "section": .string("Perso")]))
+            .decodeParams(APISetWorkspaceParams.self)
+        #expect(params.section == "Perso" && APISetWorkspaceParams.meansOwnWorkspace(params.workspace))
+        #expect(APISetWorkspaceParams.meansOwnWorkspace(nil))
+        #expect(APISetWorkspaceParams.meansOwnWorkspace(" New "))
+        #expect(!APISetWorkspaceParams.meansOwnWorkspace("8E3B1C2A-0000-4000-8000-000000000001"))
+    }
+
+    @Test("talks: listed for every session, its own token only; `to` as one id, a list, or all")
+    func outilsDiscussion() throws {
+        let talk = APIMethod.allCases.filter(\.isTalk)
+        #expect(talk == [.talkPeers, .talkSend])
+        for method in talk {
+            #expect(!method.allowsGlobalScope, "\(method.rawValue): only a linked session types into another")
+            #expect(!method.requiresGlobalScope)
+            #expect(APIToolCatalog.spec(for: method).preapprovable)
+        }
+        let names = APIToolCatalog.tools(browser: false, library: false).map(\.name)
+        #expect(names.contains("loom_talk_peers") && names.contains("loom_talk_send"))
+        #expect(APIToolCatalog.agentInstructions(browser: false).contains("loom_talk_send"))
+        let id = "8E3B1C2A-0000-4000-8000-000000000001"
+        func decode(_ to: JSONValue?) throws -> APITalkSendParams {
+            var fields: [String: JSONValue] = ["text": .string("salut")]
+            if let to { fields["to"] = to }
+            return try APIRequest(id: "r", method: .talkSend, params: .object(fields)).decodeParams(APITalkSendParams.self)
+        }
+        #expect(try decode(.string(id)).to == [id])
+        #expect(try decode(.array([.string(id)])).to == [id])
+        #expect(try decode(.string("all")).to == nil)
+        #expect(try decode(nil).to == nil)
+        #expect(try decode(nil).text == "salut")
     }
 
     @Test("browser tools off: none listed, none pre-approved, nothing said about them")

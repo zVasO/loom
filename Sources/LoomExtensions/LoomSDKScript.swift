@@ -95,7 +95,7 @@ public enum LoomSDKScript {
     }
   }
 
-  // ADR-0028: tools answered to the agents. A call that arrives before its
+  // ADR-0031: tools answered to the agents. A call that arrives before its
   // handler is registered waits ten seconds for it, then fails.
   const toolHandlers = new Map();
   const earlyCalls = new Map();

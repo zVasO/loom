@@ -28,7 +28,7 @@ public struct ExtensionManifest: Codable, Equatable, Sendable {
         /// Commands listed in the ⌘K palette; running one opens the
         /// extension's view and sends it a `command` event.
         public var commands: [Command]
-        /// Tools the agents may call (ADR-0028); needs `"agents": true`.
+        /// Tools the agents may call (ADR-0031); needs `"agents": true`.
         public var tools: [ExtensionTool]
 
         public init(commands: [Command] = [], tools: [ExtensionTool] = []) {
@@ -158,7 +158,7 @@ public struct ExtensionManifest: Codable, Equatable, Sendable {
         try validateTools()
     }
 
-    /// ADR-0028: unique names, each described, and the grant that serves them.
+    /// ADR-0031: unique names, each described, and the grant that serves them.
     private func validateTools() throws {
         guard !contributes.tools.isEmpty else { return }
         guard permissions.agents else {

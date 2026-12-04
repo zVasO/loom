@@ -130,7 +130,7 @@ public enum BridgeMethod: String, CaseIterable, Sendable {
     case networkRequest = "network.request"
     case networkGranted = "network.granted"
     case networkRevoke = "network.revoke"
-    // ADR-0028: the answer to a tool an agent called.
+    // ADR-0031: the answer to a tool an agent called.
     case toolsRespond = "tools.respond"
 
     public enum Requirement: Equatable, Sendable, CustomStringConvertible {
@@ -538,7 +538,7 @@ public struct BridgeEvent: Codable, Equatable, Sendable {
         ]))
     }
 
-    /// An agent called one of the extension's tools (ADR-0028): the page
+    /// An agent called one of the extension's tools (ADR-0031): the page
     /// answers with `tools.respond` and the same `callId`.
     public static func toolCall(callId: String, name: String, arguments: JSONValue) -> BridgeEvent {
         BridgeEvent(name: toolCallName, payload: .object([

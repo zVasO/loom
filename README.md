@@ -178,7 +178,7 @@ Release signée/notariée : `./scripts/release-wizard.sh` (guide interactif, 8 �
   profil, et les tendances chaque semaine (`Examples/extensions/tech-watch/`,
   ADR-0015 : `claude -p` sans outils et hôtes accordés à l'usage). Les outils
   qu'une extension déclare répondent aux agents par `loom extension call` et
-  le MCP (ADR-0028).
+  le MCP (ADR-0031).
   Guide : [`docs/extensions.md`](docs/extensions.md).
 - **Thèmes** : 9 familles intégrées, chacune en clair et en sombre ; apparence
   Système / Clair / Sombre (suivi de macOS en direct) ; override par projet ;

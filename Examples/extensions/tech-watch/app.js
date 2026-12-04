@@ -9,7 +9,7 @@
 // Claude Code account), stores it, and shows "📰 N" in Loom's top bar. Feeds
 // the user adds are new hosts: Loom asks them first (loom.network.request).
 // Once a week Claude writes a synthesis of the week. Agents reach the watch
-// through its tools (ADR-0028): `loom extension call tech-watch search mcp`.
+// through its tools (ADR-0031): `loom extension call tech-watch search mcp`.
 
 (() => {
   "use strict";
@@ -569,7 +569,7 @@
     if (id === "weekly") void runWeekly("manual");
   });
 
-  // MARK: - Tools for the agents (ADR-0028)
+  // MARK: - Tools for the agents (ADR-0031)
 
   /** @param {unknown} value @param {number} min @param {number} max @param {number} fallback */
   function count(value, min, max, fallback) {

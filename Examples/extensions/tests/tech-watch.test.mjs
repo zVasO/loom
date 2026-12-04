@@ -328,7 +328,7 @@ test("tech watch: a feed whose host was revoked in Settings shows it and can ask
 });
 
 
-test("tech watch: agents call its tools — search, digest, follow, save — and get Markdown back (ADR-0028)", { skip }, async (t) => {
+test("tech watch: agents call its tools — search, digest, follow, save — and get Markdown back (ADR-0031)", { skip }, async (t) => {
   const browser = await playwright.chromium.launch();
   t.after(() => browser.close());
   const { tab, errors } = await open(browser, { storage: { settings: { profile: "Je fais du Swift et des agents." } } });

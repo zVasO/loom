@@ -92,6 +92,13 @@ public enum APIMethod: String, CaseIterable, Sendable {
     case sectionDelete = "section.delete"
     case sectionReorder = "section.reorder"
     case sessionSetSection = "session.setSection"
+    // Which workspace card a claude session is a row of: another one, or
+    // its own (a workspace of its own) — display only.
+    case sessionSetWorkspace = "session.setWorkspace"
+    // A talk the person opened between claude sessions ("Talk With…"):
+    // who the session may write to, and a message to them.
+    case talkPeers = "talk.peers"
+    case talkSend = "talk.send"
     // The session's own browser (ADR-0014), Playwright MCP's tool surface.
     case browserNavigate = "browser.navigate"
     case browserNavigateBack = "browser.navigateBack"
@@ -139,7 +146,7 @@ public enum APIMethod: String, CaseIterable, Sendable {
     // game it wrote, and notes what a discussion changed.
     case questSubmit = "quest.submit"
     case questNote = "quest.note"
-    // The tools Loom's extensions answer to the agents (ADR-0028).
+    // The tools Loom's extensions answer to the agents (ADR-0031).
     case extensionList = "extension.list"
     case extensionCall = "extension.call"
 
@@ -157,6 +164,9 @@ public enum APIMethod: String, CaseIterable, Sendable {
 
     /// Lists or calls the tools of Loom's extensions.
     public var isExtension: Bool { rawValue.hasPrefix("extension.") }
+
+    /// Writes to the sessions the person linked the caller with.
+    public var isTalk: Bool { rawValue.hasPrefix("talk.") }
 
     /// Listing every session is the orchestrator's view: a session token,
     /// scoped to itself, never sees its neighbours.
@@ -176,7 +186,9 @@ public enum APIMethod: String, CaseIterable, Sendable {
         // A workflow method reaches the steps of the caller's own run: the
         // run is found from the session, and the global token has none.
         // A quest belongs to the PR the session reviews: the global token has none.
-        !isBrowser && !isWorkflow && !isQuest
+        // A talk types into another session's input: only a session the
+        // person linked may, never a shell holding the global token.
+        !isBrowser && !isWorkflow && !isQuest && !isTalk
     }
 
     /// A browser action whose answer ends with the page's new snapshot —
