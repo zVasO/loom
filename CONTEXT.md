@@ -37,6 +37,10 @@ _Avoid_ : pile, stack (anciens noms de la carte), projet (le projet est le dossi
 Un bloc de l'onglet Sessions, sous les projets, où l'on range des workspaces : CODE REVIEW, celle de Loom (les sessions nées de l'onglet PR y vont d'elles-mêmes), et celles que l'utilisateur crée, renomme, réordonne et supprime. Un workspace y est rangé par le menu « Move to » de sa carte, en le glissant sur le titre d'une section (tri manuel), ou par l'API (`session.setSection`, `loom section set`) ; rangé à la main, il y reste, même une revue que CODE REVIEW prendrait. Supprimer une section ne ferme rien : ses workspaces retournent où les règles les mettent. Un rangement d'affichage, comme un badge.
 _Avoid_ : bloc (« bloc » désigne déjà les blocs de workflow, ADR-0020), dossier, groupe (le groupe est celui d'un projet)
 
+**Superviseur** :
+Une session claude que Loom réveille toutes les X minutes (Réglages › Sessions › Supervisor, ADR-0030) pour passer les sessions en revue : laquelle attend l'utilisateur, laquelle attend un tiers (la PO sur un ticket) et si la réponse est arrivée. Il propose aussi des noms et des sections ; ses propositions s'appliquent au clic, ou d'elles-mêmes en mode automatique. Il lit, ne tape jamais dans une autre session.
+_Avoid_ : agent de fond, daemon, watcher
+
 **Worktree** :
 Checkout Git isolé créé pour une session, sur sa propre branche. Détruit ou conservé indépendamment de la session.
 

@@ -1,0 +1,305 @@
+import LoomCore
+import LoomUI
+import SwiftUI
+
+// MARK: - Settings
+
+/// Settings › Sessions › Supervisor: on or off, how often, whether its
+/// proposals apply on their own, and its prompt.
+struct SupervisorSettingsCard: View {
+    let model: AppModel
+
+    var body: some View {
+        let settings = model.supervisorSettings
+        VStack(alignment: .leading, spacing: DefaultTheme.space(12)) {
+            Text("Every few minutes, a claude session goes over your sessions: which one waits on you, which one waits on someone else — a PO's answer on a ticket, a review — and whether that answer came. It also suggests clearer names and sections for the sidebar. What wants you is notified. It reads tickets with the MCP tools you set up in Claude Code (Jira, Linear, GitHub…). Loom has to be open.")
+                .themeFont(size: 11)
+                .foregroundStyle(DefaultTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Toggle(isOn: Binding(get: { model.supervisorSettings.enabled },
+                                 set: { model.setSupervisorEnabled($0) })) {
+                Text("Supervise my sessions").themeFont(size: 13).foregroundStyle(DefaultTheme.primaryText)
+            }
+            .toggleStyle(.switch)
+            HStack(spacing: DefaultTheme.space(12)) {
+                Stepper(value: Binding(get: { model.supervisorSettings.intervalMinutes },
+                                       set: { model.setSupervisorInterval($0) }),
+                        in: SupervisorSettings.intervalRange, step: 5) {
+                    Text("Every \(settings.intervalMinutes) minutes")
+                        .themeFont(size: 12)
+                        .foregroundStyle(DefaultTheme.primaryText)
+                }
+                .fixedSize()
+                Spacer()
+                if model.supervisor.isRunning {
+                    ProgressView().controlSize(.small)
+                }
+                GhostButton("Run now", systemImage: "play") { model.runSupervisorNow() }
+                    .disabled(model.supervisor.isRunning)
+            }
+            Text(SupervisorSidebarSection.caption(model))
+                .themeFont(size: 11)
+                .foregroundStyle(DefaultTheme.mutedText)
+            if let error = model.supervisor.lastError {
+                Text(error)
+                    .themeFont(size: 11)
+                    .foregroundStyle(DefaultTheme.danger)
+                    .textSelection(.enabled)
+            }
+            Divider().overlay(DefaultTheme.cardBorder)
+            VStack(alignment: .leading, spacing: DefaultTheme.space(5)) {
+                Toggle(isOn: Binding(get: { model.supervisorSettings.autoApply },
+                                     set: { model.setSupervisorAutoApply($0) })) {
+                    Text("Rename and file sessions automatically")
+                        .themeFont(size: 13).foregroundStyle(DefaultTheme.primaryText)
+                }
+                .toggleStyle(.switch)
+                Text("Off, each new name and each move waits for your click in the sidebar's Supervisor block. On, they apply as soon as the supervisor writes them, and the block keeps a log.")
+                    .themeFont(size: 11)
+                    .foregroundStyle(DefaultTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if !model.supervisor.dismissed.isEmpty {
+                HStack {
+                    Text(model.supervisor.dismissed.count == 1
+                         ? "1 proposal you turned down"
+                         : "\(model.supervisor.dismissed.count) proposals you turned down")
+                        .themeFont(size: 12)
+                        .foregroundStyle(DefaultTheme.primaryText)
+                    Spacer()
+                    GhostButton("Forget them", systemImage: "arrow.counterclockwise") {
+                        model.forgetDismissedSupervisorProposals()
+                    }
+                    .help("The supervisor may propose them again")
+                }
+            }
+            Divider().overlay(DefaultTheme.cardBorder)
+            PromptEditor(id: "supervisorPrompt", title: "Supervisor prompt",
+                         text: model.supervisorPromptTemplate ?? SupervisorPrompt.defaultTemplate,
+                         defaultText: SupervisorPrompt.defaultTemplate,
+                         minHeight: 260, dimmed: !settings.enabled) { text in
+                // The setter stores nothing for the default text.
+                model.supervisorPromptTemplate = text
+            }
+            Text("Typed into the supervisor session at each pass. Placeholders: \(SupervisorPrompt.placeholders.joined(separator: ", ")). Keep the report part: {{report}} is the file Loom reads back. To keep passes unattended, allow in your Claude Code settings the read-only tools it uses (Read, your tracker's MCP tools, gh issue view, gh pr view) and writing its report.")
+                .themeFont(size: 11)
+                .foregroundStyle(DefaultTheme.secondaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(DefaultTheme.space(16))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(DefaultTheme.surface, in: RoundedRectangle(cornerRadius: DefaultTheme.radius(10)))
+        .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(10)).stroke(DefaultTheme.cardBorder, lineWidth: 1))
+        .themeShadow(.sm, radius: 10)
+    }
+}
+
+// MARK: - Sessions sidebar
+
+/// The Workspaces sidebar's "SUPERVISOR" block: the sessions that want you,
+/// those waiting on someone else, the proposals to apply, the last changes.
+struct SupervisorSidebarSection: View {
+    let model: AppModel
+    let onOpen: (SessionID) -> Void
+    @AppStorage("loom.sessions.supervisorFolded") private var folded = false
+
+    var body: some View {
+        let state = model.supervisor
+        if model.supervisorSettings.enabled || !state.findings.isEmpty || !state.proposals.isEmpty {
+            let attention = state.findings.filter { $0.status.wantsAttention }
+            let waiting = state.findings.filter { $0.status == .waitingOnOthers }
+            VStack(alignment: .leading, spacing: DefaultTheme.space(6)) {
+                header(attention: attention.count, proposals: state.proposals.count)
+                if !folded {
+                    Text(Self.caption(model))
+                        .themeFont(size: 10)
+                        .foregroundStyle(DefaultTheme.mutedText)
+                        .padding(.leading, DefaultTheme.space(2))
+                    if let error = state.lastError {
+                        Text(error)
+                            .themeFont(size: 10)
+                            .foregroundStyle(DefaultTheme.danger)
+                            .textSelection(.enabled)
+                            .padding(.leading, DefaultTheme.space(2))
+                    }
+                    ForEach(attention) { finding in findingRow(finding) }
+                    ForEach(waiting) { finding in findingRow(finding) }
+                    if !state.proposals.isEmpty {
+                        HStack {
+                            Text(state.proposals.count == 1 ? "1 PROPOSAL" : "\(state.proposals.count) PROPOSALS")
+                                .themeFont(size: 9.5, weight: .medium, design: .monospaced, kerning: 0.5)
+                                .foregroundStyle(DefaultTheme.mutedText)
+                            Spacer()
+                            Button("Apply all") { model.applyAllSupervisorProposals() }
+                                .buttonStyle(.plain)
+                                .themeFont(size: 10, weight: .semibold)
+                                .foregroundStyle(DefaultTheme.accentInk)
+                        }
+                        .padding(.horizontal, DefaultTheme.space(2))
+                        .padding(.top, DefaultTheme.space(2))
+                        ForEach(state.proposals) { proposal in proposalRow(proposal) }
+                    }
+                    if !state.applied.isEmpty {
+                        Text("RECENT CHANGES")
+                            .themeFont(size: 9.5, weight: .medium, design: .monospaced, kerning: 0.5)
+                            .foregroundStyle(DefaultTheme.mutedText)
+                            .padding(.horizontal, DefaultTheme.space(2))
+                            .padding(.top, DefaultTheme.space(2))
+                        ForEach(state.applied.prefix(3)) { change in
+                            Text(change.at.formatted(.dateTime.hour().minute()) + "  "
+                                 + Self.describe(change.proposal, title: change.title)
+                                 + (change.automatic ? "" : " (by you)"))
+                                .themeFont(size: 10)
+                                .foregroundStyle(DefaultTheme.secondaryText)
+                                .lineLimit(2)
+                                .padding(.leading, DefaultTheme.space(2))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func header(attention: Int, proposals: Int) -> some View {
+        HStack(spacing: DefaultTheme.space(6)) {
+            Button {
+                withAnimation(.hover) { folded.toggle() }
+            } label: {
+                HStack(spacing: DefaultTheme.space(6)) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 8, weight: .bold))
+                        .rotationEffect(.degrees(folded ? -90 : 0))
+                    Image(systemName: "binoculars").font(.system(size: 10))
+                    Text("SUPERVISOR")
+                        .themeFont(size: 10.5, weight: .medium, design: .monospaced, kerning: 0.53)
+                    if attention > 0 {
+                        Text("\(attention)")
+                            .themeFont(size: 9.5, weight: .bold)
+                            .foregroundStyle(DefaultTheme.badgeColor(for: .needsInput))
+                    }
+                }
+                .foregroundStyle(DefaultTheme.mutedText)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help(folded ? "Unfold" : "Fold")
+            .contextMenu {
+                if let id = model.supervisorSessionID {
+                    Button("Open the supervisor session") { onOpen(id) }
+                }
+                Button("Settings…") { model.supervisorSettingsRequest = UUID() }
+            }
+            Spacer()
+            if model.supervisor.isRunning {
+                ProgressView().controlSize(.mini)
+            } else {
+                HoverIconButton(systemImage: "arrow.clockwise", help: "Go over the sessions now") {
+                    model.runSupervisorNow()
+                }
+            }
+        }
+        .padding(.horizontal, DefaultTheme.space(2))
+    }
+
+    private func findingRow(_ finding: SupervisorFinding) -> some View {
+        let described = Self.describe(finding.status)
+        return HStack(alignment: .top, spacing: DefaultTheme.space(8)) {
+            Image(systemName: described.symbol)
+                .font(.system(size: 11))
+                .foregroundStyle(described.color)
+                .frame(width: 14)
+                .padding(.top, DefaultTheme.space(1))
+            VStack(alignment: .leading, spacing: DefaultTheme.space(2)) {
+                Text(model.supervisedTitle(finding.sessionId))
+                    .themeFont(size: 12, weight: .semibold)
+                    .foregroundStyle(DefaultTheme.primaryText)
+                    .lineLimit(1)
+                let tags = [described.text, finding.waitingOn, finding.reference].compactMap { $0 }
+                Text(tags.joined(separator: " · "))
+                    .themeFont(size: 10, weight: .medium)
+                    .foregroundStyle(described.color)
+                    .lineLimit(1)
+                if !finding.summary.isEmpty {
+                    Text(finding.summary)
+                        .themeFont(size: 10)
+                        .foregroundStyle(DefaultTheme.secondaryText)
+                        .lineLimit(3)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, DefaultTheme.space(9)).padding(.vertical, DefaultTheme.space(6))
+        .background(DefaultTheme.surface, in: RoundedRectangle(cornerRadius: DefaultTheme.radius(6)))
+        .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(6)).stroke(DefaultTheme.cardBorder, lineWidth: 1))
+        .contentShape(Rectangle())
+        .onTapGesture { if let uuid = UUID(uuidString: finding.sessionId) { onOpen(SessionID(uuid)) } }
+        .help(finding.summary)
+    }
+
+    private func proposalRow(_ proposal: SupervisorProposal) -> some View {
+        HStack(alignment: .top, spacing: DefaultTheme.space(6)) {
+            VStack(alignment: .leading, spacing: DefaultTheme.space(2)) {
+                Text(Self.describe(proposal, title: model.supervisedTitle(proposal.sessionId)))
+                    .themeFont(size: 11)
+                    .foregroundStyle(DefaultTheme.primaryText)
+                    .lineLimit(2)
+                if let reason = proposal.reason {
+                    Text(reason)
+                        .themeFont(size: 10)
+                        .foregroundStyle(DefaultTheme.mutedText)
+                        .lineLimit(2)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            HoverIconButton(systemImage: "checkmark", help: "Apply") { model.applySupervisorProposal(proposal.id) }
+            HoverIconButton(systemImage: "xmark", help: "Dismiss: it will not be proposed again") {
+                model.dismissSupervisorProposal(proposal.id)
+            }
+        }
+        .padding(.horizontal, DefaultTheme.space(9)).padding(.vertical, DefaultTheme.space(5))
+        .background(DefaultTheme.surface, in: RoundedRectangle(cornerRadius: DefaultTheme.radius(6)))
+        .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(6)).stroke(DefaultTheme.cardBorder, lineWidth: 1))
+    }
+
+    static func describe(_ proposal: SupervisorProposal, title: String) -> String {
+        switch proposal.kind {
+        case .rename:
+            return "Rename “\(title)” → “\(proposal.title ?? "")”"
+        case .file:
+            let section = proposal.section ?? ""
+            return WorkspaceSections.meansProject(section)
+                ? "Put “\(title)” back with its project"
+                : "File “\(title)” under \(section)"
+        }
+    }
+
+    static func describe(_ status: SupervisorFinding.Status) -> (symbol: String, color: Color, text: String) {
+        switch status {
+        case .needsYou: ("exclamationmark.bubble", DefaultTheme.badgeColor(for: .needsInput), "Waiting on you")
+        case .unblocked: ("arrow.uturn.left.circle", DefaultTheme.badgeColor(for: .needsInput), "Answer arrived")
+        case .waitingOnOthers: ("hourglass", DefaultTheme.mutedText, "Waiting on others")
+        case .onTrack: ("checkmark.circle", DefaultTheme.badgeColor(for: .working), "On track")
+        case .done: ("flag.checkered", DefaultTheme.mutedText, "Done")
+        }
+    }
+
+    /// "Last pass 10:42 · next 10:57", or what it is doing.
+    @MainActor static func caption(_ model: AppModel) -> String {
+        if model.supervisor.isRunning { return "Going over your sessions…" }
+        var parts: [String] = []
+        if let last = model.supervisor.lastRunAt {
+            parts.append("Last pass " + last.formatted(.dateTime.hour().minute()))
+        } else {
+            parts.append("No pass yet")
+        }
+        if let next = model.nextSupervisorRun {
+            parts.append("next " + (next <= Date() ? "soon" : next.formatted(.dateTime.hour().minute())))
+        } else {
+            parts.append("off")
+        }
+        if let applied = model.supervisor.applied.first, model.supervisorSettings.autoApply {
+            parts.append("last change " + applied.at.formatted(.dateTime.hour().minute()))
+        }
+        return parts.joined(separator: " · ")
+    }
+}

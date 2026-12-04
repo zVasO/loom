@@ -226,6 +226,10 @@ struct ContentView: View {
             settingsFocus = .scheduledReviews
             tab = .settings
         }
+        .onChange(of: model.supervisorSettingsRequest) {
+            settingsFocus = .supervisor
+            tab = .settings
+        }
         // A session a workflow, a run or the PRs sidebar asked to show — from any tab.
         .onChange(of: model.workflows.sessionToOpen) {
             guard let id = model.workflows.sessionToOpen else { return }
@@ -2501,6 +2505,8 @@ struct SessionsView: View {
     private var sidebar: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DefaultTheme.space(14)) {
+                // What the supervisor found waits on top: the sessions that want you.
+                SupervisorSidebarSection(model: model) { selected = .session($0) }
                 HStack(spacing: DefaultTheme.space(6)) {
                     Text("WORKSPACES")
                         .themeFont(size: 10.5, weight: .medium, design: .monospaced, kerning: 0.53)
