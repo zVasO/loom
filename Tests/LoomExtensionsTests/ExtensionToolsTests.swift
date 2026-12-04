@@ -47,10 +47,11 @@ struct ExtensionToolsTests {
         for bad in [#"[{"name":"Search","description":"x"}]"#, #"[{"name":"9x","description":"x"}]"#,
                     #"[{"name":"search","description":"  "}]"#,
                     #"[{"name":"a","description":"x"},{"name":"a","description":"y"}]"#,
-                    #"[{"name":"a","description":"x","inputSchema":{"type":"string"}}]"#,
-                    #"[{"name":"a"}]"#] {
+                    #"[{"name":"a","description":"x","inputSchema":{"type":"string"}}]"#] {
             #expect(throws: ManifestError.self, "\(bad)") { try decode(manifestJSON(tools: bad)) }
         }
+        // No description: a decoding error, which ExtensionManifest.load reports as malformed.
+        #expect(throws: (any Error).self) { try decode(manifestJSON(tools: #"[{"name":"a"}]"#)) }
     }
 
     @Test("agents is a permission like the others: summarized, asked again on update, intersected")
