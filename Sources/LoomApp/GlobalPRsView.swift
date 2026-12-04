@@ -787,7 +787,10 @@ struct PendingCloneDialog: ViewModifier {
     /// review or a quest asked for by reference carries on into it.
     static func cloneTitle(_ pending: AppModel.PendingClone?) -> String {
         guard let pending, pending.number != nil else { return "Clone" }
-        if pending.startsQuest { return pending.wholeStack ? "Clone and prepare the stack's quests" : "Clone and prepare the quest" }
+        if pending.isStack {
+            return pending.startsQuest ? "Clone and prepare the stack's quests" : "Clone and start the stack's reviews"
+        }
+        if pending.startsQuest { return "Clone and prepare the quest" }
         return pending.startsReview ? "Clone and start the review" : "Clone and open the PR"
     }
 }

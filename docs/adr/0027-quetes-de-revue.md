@@ -24,3 +24,4 @@ La revue d'une PR est une tâche de vigilance : chercher des défauts rares dans
 - `loom_quest_submit` n'est servi qu'aux sessions de revue (marquées au lancement, ADR-0014) et ne vaut que pour la PR de la session : une session ne peut pas écrire la partie d'une autre PR.
 - Préparer coûte des tokens (une session par PR, quelques minutes). « Préparer tout » lance deux sessions à la fois au plus, avec une estimation avant.
 - La visite guidée (`PRTour`) reste dans l'onglet PRs ; elle n'est pas fusionnée avec la partie.
+- Révision (décembre 2026) : le tableau ne liste plus les PR à relire ni leurs stacks, et l'onglet n'interroge plus GitHub pour elles. Le relecteur colle l'URL d'une PR ou d'un stack GitHub (`github.com/o/r/stack/42`, lu par l'API `repos/{o}/{r}/stacks/{n}`) ; un stack prépare les quêtes de toutes ses PR, deux sessions à la fois.

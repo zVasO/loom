@@ -91,3 +91,35 @@ public struct PRReference: Equatable, Sendable {
         return number
     }
 }
+
+/// A stack of pull requests named by its GitHub page — `https://github.com/o/r/stack/42`
+/// (GitHub's stacked PRs: a repository-scoped number, like a PR's) — or `o/r/stack/42`.
+public struct StackReference: Equatable, Sendable {
+    /// `owner/name`.
+    public let repo: String
+    public let number: Int
+
+    public init(repo: String, number: Int) {
+        self.repo = repo
+        self.number = number
+    }
+
+    /// `…github.com/o/r/stack/42`, `…/stacks/42`, `o/r/stack/42`. Anything
+    /// else — a PR URL, a word — is nil.
+    public static func parse(_ text: String) -> StackReference? {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !trimmed.contains(where: \.isWhitespace) else { return nil }
+        if let range = trimmed.range(of: "github.com/") {
+            trimmed = String(trimmed[range.upperBound...])
+        } else if trimmed.contains("://") {
+            return nil
+        }
+        let parts = trimmed.split(separator: "/")
+        guard parts.count >= 4, parts[2] == "stack" || parts[2] == "stacks" else { return nil }
+        let digits = parts[3].prefix { $0.isNumber }
+        guard !digits.isEmpty, let number = Int(digits), number > 0,
+              let repo = GitHubRepoName.parse(nameWithOwner: "\(parts[0])/\(parts[1])")
+        else { return nil }
+        return StackReference(repo: repo, number: number)
+    }
+}

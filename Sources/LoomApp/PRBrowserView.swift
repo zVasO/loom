@@ -288,7 +288,7 @@ struct PRBrowserView: View {
             AppIcon("magnifyingglass", size: 13)
                 .foregroundStyle(DefaultTheme.secondaryText)
             TextField(scope == .repositories ? "Filter repositories"
-                      : "Filter — Return searches GitHub or opens a PR URL",
+                      : "Filter — Return searches GitHub, opens a PR URL or reviews a stack URL",
                       text: $query)
                 .textFieldStyle(.plain)
                 .themeFont(size: 12)
@@ -323,7 +323,13 @@ struct PRBrowserView: View {
     private func submitSearch() {
         let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, scope != .repositories else { return }
-        if let reference = PRReference.parse(text) {
+        if let stack = StackReference.parse(text) {
+            // A stack's page: every PR of it in Review, its review started.
+            query = ""
+            Task {
+                if let problem = await model.openStack(stack, for: .reviews) { model.startupError = problem }
+            }
+        } else if let reference = PRReference.parse(text) {
             query = ""
             Task { await model.openPR(reference: reference, pin: true) }
         } else {

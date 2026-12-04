@@ -170,9 +170,14 @@ extension AppModel {
         if pendingClone == pending { pendingClone = nil }
         guard let projectID = await addRepositoryAsProject(pending.repo) else { return }
         guard let number = pending.number else { return }
-        if pending.startsQuest {
-            if let problem = await prepareQuest(number: number, in: projectID, repo: pending.repo,
-                                                wholeStack: pending.wholeStack) {
+        if pending.isStack {
+            let reference = StackReference(repo: pending.repo, number: number)
+            if let problem = await openStack(reference, in: projectID,
+                                             for: pending.startsQuest ? .quests : .reviews) {
+                startupError = problem
+            }
+        } else if pending.startsQuest {
+            if let problem = await prepareQuest(number: number, in: projectID, repo: pending.repo) {
                 startupError = problem
             }
         } else if pending.startsReview {
