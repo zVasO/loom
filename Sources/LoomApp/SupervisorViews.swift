@@ -8,11 +8,13 @@ import SwiftUI
 /// proposals apply on their own, and its prompt.
 struct SupervisorSettingsCard: View {
     let model: AppModel
+    @State private var toolsDraft = ""
+    @State private var modelDraft = ""
 
     var body: some View {
         let settings = model.supervisorSettings
         VStack(alignment: .leading, spacing: DefaultTheme.space(12)) {
-            Text("Every few minutes, a claude session goes over your sessions: which one waits on you, which one waits on someone else — a PO's answer on a ticket, a review — and whether that answer came. It also suggests clearer names and sections for the sidebar. What wants you is notified. It reads tickets with the MCP tools you set up in Claude Code (Jira, Linear, GitHub…). Loom has to be open.")
+            Text("Every few minutes, claude goes over your sessions in the background — no window, no session in the sidebar: which one waits on you, which one waits on someone else — a PO's answer on a ticket, a review — and whether that answer came. It also suggests clearer names and sections for the sidebar. What wants you is notified. It reads tickets with gh and with the MCP tools you set up in Claude Code (Jira, Linear…), once you allow them below. Loom has to be open.")
                 .themeFont(size: 11)
                 .foregroundStyle(DefaultTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
@@ -74,6 +76,25 @@ struct SupervisorSettingsCard: View {
                 }
             }
             Divider().overlay(DefaultTheme.cardBorder)
+            VStack(alignment: .leading, spacing: DefaultTheme.space(5)) {
+                Text("Tools it may use")
+                    .themeFont(size: 13).foregroundStyle(DefaultTheme.primaryText)
+                TextField("mcp__atlassian, mcp__linear", text: $toolsDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { model.setSupervisorExtraTools(toolsDraft) }
+                    .onChange(of: toolsDraft) { model.setSupervisorExtraTools(toolsDraft) }
+                Text("Nobody answers a permission prompt in the background: it reads files, writes its report and runs read-only gh commands (\(SupervisorSettings.baseAllowedTools.count) tools allowed), plus what you list here, comma separated — your tracker's MCP server by name (mcp__<server>) gives it all that server's tools.")
+                    .themeFont(size: 11)
+                    .foregroundStyle(DefaultTheme.secondaryText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: DefaultTheme.space(10)) {
+                Text("Model").themeFont(size: 13).foregroundStyle(DefaultTheme.primaryText)
+                TextField("claude's default (e.g. sonnet, haiku)", text: $modelDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .onChange(of: modelDraft) { model.setSupervisorModel(modelDraft) }
+            }
+            Divider().overlay(DefaultTheme.cardBorder)
             PromptEditor(id: "supervisorPrompt", title: "Supervisor prompt",
                          text: model.supervisorPromptTemplate ?? SupervisorPrompt.defaultTemplate,
                          defaultText: SupervisorPrompt.defaultTemplate,
@@ -81,10 +102,14 @@ struct SupervisorSettingsCard: View {
                 // The setter stores nothing for the default text.
                 model.supervisorPromptTemplate = text
             }
-            Text("Typed into the supervisor session at each pass. Placeholders: \(SupervisorPrompt.placeholders.joined(separator: ", ")). Keep the report part: {{report}} is the file Loom reads back. To keep passes unattended, allow in your Claude Code settings the read-only tools it uses (Read, your tracker's MCP tools, gh issue view, gh pr view) and writing its report.")
+            Text("Sent to claude at each pass. Placeholders: \(SupervisorPrompt.placeholders.joined(separator: ", ")). Keep the report part: {{report}} is the file Loom reads back.")
                 .themeFont(size: 11)
                 .foregroundStyle(DefaultTheme.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
+        }
+        .onAppear {
+            toolsDraft = model.supervisorSettings.extraAllowedTools ?? ""
+            modelDraft = model.supervisorSettings.model ?? ""
         }
         .padding(DefaultTheme.space(16))
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -207,9 +232,6 @@ struct SupervisorSidebarSection: View {
             .buttonStyle(.plain)
             .help(folded ? "Unfold" : "Fold")
             .contextMenu {
-                if let id = model.supervisorSessionID {
-                    Button("Open the supervisor session") { onOpen(id) }
-                }
                 Button("Settings…") { model.supervisorSettingsRequest = UUID() }
             }
             Spacer()
@@ -300,6 +322,9 @@ struct SupervisorSidebarSection: View {
             parts.append("next " + (next <= Date() ? "soon" : next.formatted(.dateTime.hour().minute())))
         } else {
             parts.append("off")
+        }
+        if let cost = model.supervisor.lastCostUSD, !model.supervisor.isRunning {
+            parts.append(String(format: "$%.2f", cost))
         }
         if let applied = model.supervisor.applied.first, model.supervisorSettings.autoApply {
             parts.append("last change " + applied.at.formatted(.dateTime.hour().minute()))

@@ -42,7 +42,7 @@ Un bloc de l'onglet Sessions, sous les projets, où l'on range des workspaces : 
 _Avoid_ : bloc (« bloc » désigne déjà les blocs de workflow, ADR-0020), dossier, groupe (le groupe est celui d'un projet)
 
 **Superviseur** :
-Une session claude que Loom réveille toutes les X minutes (Réglages › Sessions › Supervisor, ADR-0030) pour passer les sessions en revue : laquelle attend l'utilisateur, laquelle attend un tiers (la PO sur un ticket) et si la réponse est arrivée. Il propose aussi des noms et des sections ; ses propositions s'appliquent au clic, ou d'elles-mêmes en mode automatique. Il lit, ne tape jamais dans une autre session.
+Un claude que Loom lance en arrière-plan (`claude -p`, sans session visible) toutes les X minutes (Réglages › Sessions › Supervisor, ADR-0030) pour passer les sessions en revue : laquelle attend l'utilisateur, laquelle attend un tiers (la PO sur un ticket) et si la réponse est arrivée. Il propose aussi des noms et des sections ; ses propositions s'appliquent au clic, ou d'elles-mêmes en mode automatique. Il lit, ne poste ni ne committe.
 _Avoid_ : agent de fond, daemon, watcher
 
 **Worktree** :

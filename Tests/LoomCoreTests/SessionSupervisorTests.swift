@@ -34,6 +34,18 @@ struct SessionSupervisorTests {
         #expect(settings.isDue(lastRun: now.addingTimeInterval(-15 * 60), now: now))
         settings.enabled = false
         #expect(!settings.isDue(lastRun: nil, now: now))
+        settings.extraAllowedTools = " mcp__atlassian,\nmcp__linear , "
+        #expect(settings.extraTools == ["mcp__atlassian", "mcp__linear"])
+        settings.model = "  "
+        #expect(settings.trimmedModel == nil)
+    }
+
+    @Test("settings saved before the background mode still read")
+    func olderSettings() throws {
+        let old = #"{"enabled":true,"intervalMinutes":30,"autoApply":false}"#
+        let settings = try JSONDecoder().decode(SupervisorSettings.self, from: Data(old.utf8))
+        #expect(settings.intervalMinutes == 30)
+        #expect(settings.extraTools.isEmpty)
     }
 
     @Test("a fenced report reads; unknown sessions and statuses are dropped, texts made one line")
