@@ -242,6 +242,10 @@ public final class AppModel {
     /// Multi-agent workflows (ADR-0017): the library and the runs.
     let workflows: WorkflowsModel
 
+    /// Talks the person opened between claude sessions ("Talk With…"):
+    /// who may write to whom, and the messages waiting for their recipient.
+    let talkCenter = TalkCenter()
+
     /// The agents API's global token (ADR-0010), read from `api-token` in the
     /// support directory; nil when the file could not be created.
     public private(set) var apiToken: String?

@@ -2157,6 +2157,8 @@ struct SessionsView: View {
     let onShowProject: (ProjectID?) -> Void
     @State private var renameTarget: SessionID?
     @State private var renameText = ""
+    /// "Talk With…": the session whose sheet is open.
+    @State private var talkRequest: TalkRequest?
     /// Collapsed groups (display only — the sessions keep running).
     @State private var collapsedGroups: Set<String> = []
     /// The card being dragged into a new place, and the group it may not leave.
@@ -2661,6 +2663,9 @@ struct SessionsView: View {
         }
         .frame(width: 280)
         .background(DefaultTheme.background)
+        .sheet(item: $talkRequest) { request in
+            TalkSheet(model: model, opener: request.id) { talkRequest = nil }
+        }
         .alert("Rename session", isPresented: Binding(
             get: { renameTarget != nil },
             set: { if !$0 { renameTarget = nil } })) {
@@ -2899,7 +2904,8 @@ struct SessionsView: View {
                     confirmCloseWorkspace(item, members: members, shells: shells,
                                           dormantShells: dormantShells, panes: panes)
                 },
-                onNewSection: { beginSectionName(.create(filing: item.id)) })
+                onNewSection: { beginSectionName(.create(filing: item.id)) },
+                onTalk: { talkRequest = TalkRequest(id: item.id) })
                 .equatable()
                 .stackChrome(isSelected: cardSelected)
             // One row per child — none at all when the workspace is reduced
@@ -3043,6 +3049,9 @@ struct SessionsView: View {
             onClose: close)
         .contextMenu {
             Button("Open") { selectClaude(item) }
+            Button("Talk With…") { talkRequest = TalkRequest(id: item.id) }
+                .disabled(item.isDormant || !AppModel.talkCanRead(item.state))
+            TalkMenu(model: model, sessionID: item.id)
             if !isMain {
                 SectionMenu(model: model, sessionID: item.id,
                             onNewSection: { beginSectionName(.create(filing: item.id)) })
@@ -4297,6 +4306,8 @@ struct SidebarSessionCard: View, Equatable {
     let onClose: () -> Void
     /// "Move to › New Section…": a section named on the spot, the card filed in it.
     var onNewSection: () -> Void = {}
+    /// "Talk With…": the sheet that links its claude with other sessions.
+    var onTalk: () -> Void = {}
     @State private var hovered = false
 
     /// What the card SHOWS decides whether it re-runs; the actions capture
@@ -4417,6 +4428,9 @@ struct SidebarSessionCard: View, Equatable {
         .contextMenu {
             BadgeMenu(model: model, sessionID: item.id, current: item.badges)
             SectionMenu(model: model, sessionID: item.id, onNewSection: onNewSection)
+            Button("Talk With…", action: onTalk)
+                .disabled(item.isDormant || !AppModel.talkCanRead(item.state))
+            TalkMenu(model: model, sessionID: item.id)
             Button("Rename…", action: onRename)
             if let collapse {
                 Button(collapse == .collapse ? "Reduce to Title" : "Show Details", action: onToggleCollapse)

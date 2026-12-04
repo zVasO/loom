@@ -137,6 +137,24 @@ public enum APIToolCatalog {
                                  "section": string("Only with a workspace of its own: section id or name; omitted = with its project.")]),
             cliUsage: "loom session move <workspace|none> [--section <section>]", preapprovable: true),
         APIToolSpec(
+            method: .talkPeers, name: "loom_talk_peers",
+            description: "The claude sessions the person linked you with to talk (Loom's \"Talk With…\"): "
+                + "each talk's topic, its sessions (id, title, state, project, branch) and the messages left "
+                + "before it pauses. Empty when you talk with nobody.",
+            inputSchema: object([:]),
+            cliUsage: "loom talk peers", preapprovable: true),
+        APIToolSpec(
+            method: .talkSend, name: "loom_talk_send",
+            description: "Writes to sessions you are in a talk with (loom_talk_peers): Loom types your message "
+                + "into their input once their turn is over, headed with your session's title — never over a "
+                + "permission prompt. Short and self-contained: they do not see your screen. Only the sessions "
+                + "the person linked you with; the talk pauses after a number of messages until the person "
+                + "resumes it.",
+            inputSchema: object(["to": string("A session id from loom_talk_peers; omitted or `all`: every session you talk with."),
+                                 "text": string("Your message (8,000 characters at most).")],
+                                required: ["text"]),
+            cliUsage: "loom talk send <id|all> <text>", preapprovable: true),
+        APIToolSpec(
             method: .sectionCreate, name: "loom_section_create",
             description: "Adds a section to the Workspaces sidebar, empty, after the person's other sections. "
                 + "Fails with `conflict` when the name exists. Prefer an existing section.",
@@ -534,7 +552,9 @@ public enum APIToolCatalog {
     own token. Prefer badges from the catalog over creating new ones. The person \
     files workspaces in sidebar sections (Code review and their own): when they ask, \
     file yours with loom_session_set_section, or move your session into another \
-    workspace (or out of its own) with loom_session_set_workspace.
+    workspace (or out of its own) with loom_session_set_workspace. When the person \
+    links you with other claude sessions to talk, Loom tells you so in your input: \
+    write to them with loom_talk_send; their messages reach you the same way.
     """
 
     static func browserInstructions(engine: APIBrowserEngine) -> String {

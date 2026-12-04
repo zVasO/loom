@@ -115,7 +115,7 @@ struct APIProtocolTests {
             #expect(APIToolCatalog.spec(for: method).resultFormat == .content)
         }
         for method in APIMethod.allCases where !method.isBrowser {
-            #expect(method.allowsGlobalScope == !(method.isWorkflow || method.isQuest))
+            #expect(method.allowsGlobalScope == !(method.isWorkflow || method.isQuest || method.isTalk))
             #expect(APIToolCatalog.spec(for: method).resultFormat == (method == .libraryReference ? .content : .json))
         }
     }
@@ -215,6 +215,31 @@ struct APIProtocolTests {
         #expect(APISetWorkspaceParams.meansOwnWorkspace(nil))
         #expect(APISetWorkspaceParams.meansOwnWorkspace(" New "))
         #expect(!APISetWorkspaceParams.meansOwnWorkspace("8E3B1C2A-0000-4000-8000-000000000001"))
+    }
+
+    @Test("talks: listed for every session, its own token only; `to` as one id, a list, or all")
+    func outilsDiscussion() throws {
+        let talk = APIMethod.allCases.filter(\.isTalk)
+        #expect(talk == [.talkPeers, .talkSend])
+        for method in talk {
+            #expect(!method.allowsGlobalScope, "\(method.rawValue): only a linked session types into another")
+            #expect(!method.requiresGlobalScope)
+            #expect(APIToolCatalog.spec(for: method).preapprovable)
+        }
+        let names = APIToolCatalog.tools(browser: false, library: false).map(\.name)
+        #expect(names.contains("loom_talk_peers") && names.contains("loom_talk_send"))
+        #expect(APIToolCatalog.agentInstructions(browser: false).contains("loom_talk_send"))
+        let id = "8E3B1C2A-0000-4000-8000-000000000001"
+        func decode(_ to: JSONValue?) throws -> APITalkSendParams {
+            var fields: [String: JSONValue] = ["text": .string("salut")]
+            if let to { fields["to"] = to }
+            return try APIRequest(id: "r", method: .talkSend, params: .object(fields)).decodeParams(APITalkSendParams.self)
+        }
+        #expect(try decode(.string(id)).to == [id])
+        #expect(try decode(.array([.string(id)])).to == [id])
+        #expect(try decode(.string("all")).to == nil)
+        #expect(try decode(nil).to == nil)
+        #expect(try decode(nil).text == "salut")
     }
 
     @Test("browser tools off: none listed, none pre-approved, nothing said about them")
