@@ -92,6 +92,9 @@ public enum APIMethod: String, CaseIterable, Sendable {
     case sectionDelete = "section.delete"
     case sectionReorder = "section.reorder"
     case sessionSetSection = "session.setSection"
+    // Which workspace card a claude session is a row of: another one, or
+    // its own (a workspace of its own) — display only.
+    case sessionSetWorkspace = "session.setWorkspace"
     // The session's own browser (ADR-0014), Playwright MCP's tool surface.
     case browserNavigate = "browser.navigate"
     case browserNavigateBack = "browser.navigateBack"

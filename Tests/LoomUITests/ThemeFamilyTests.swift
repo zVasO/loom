@@ -152,4 +152,18 @@ struct ThemeGalleryTests {
             }
         }
     }
+
+    @Test("a cached palette is the palette, and a family with other tokens gets its own")
+    @MainActor
+    func cachedPaletteFollowsTheTokens() {
+        for family in ThemeFamily.builtins + ThemeFamily.gallery {
+            #expect(family.cachedPalette(dark: true) == family.palette(dark: true), Comment(rawValue: family.name))
+            #expect(family.cachedPalette(dark: false) == family.palette(dark: false), Comment(rawValue: family.name))
+        }
+        var edited = ThemeFamily.loom
+        edited.dark.accent = "#3366FF"
+        #expect(edited.cachedPalette(dark: true).tokens.accent == "#3366FF",
+                "same name, other tokens: not the palette built for the first")
+        #expect(ThemeFamily.loom.cachedPalette(dark: true).tokens.accent != "#3366FF")
+    }
 }

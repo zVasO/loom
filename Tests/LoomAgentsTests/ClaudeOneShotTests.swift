@@ -61,6 +61,19 @@ struct ClaudeOneShotTests {
         #expect(try ClaudeOneShot.parse(stdout: Data(json.utf8)).sessionID == "5f0c-xyz")
     }
 
+    @Test("a session-end action (ADR-0028): a copy of the conversation, never saved, with the vault")
+    func repriseSansTrace() {
+        let arguments = ClaudeOneShot.arguments(for: .init(
+            prompt: "x", tools: .inherited, resume: "abc", forkWithoutSaving: true,
+            additionalDirectories: ["/Users/me/Vault", " "]))
+        #expect(arguments == ["-p", "--output-format", "json", "--resume", "abc",
+                              "--fork-session", "--no-session-persistence", "--add-dir", "/Users/me/Vault"])
+        #expect(!ClaudeOneShot.arguments(for: .init(prompt: "x", tools: .inherited, forkWithoutSaving: true))
+            .contains("--fork-session"), "nothing to fork without a resume")
+        #expect(!ClaudeOneShot.arguments(for: .init(prompt: "x", additionalDirectories: ["/v"]))
+            .contains("--add-dir"), "text only: no folder at all")
+    }
+
     @Test("the environment loses what ties a run to a session or to Loom's socket")
     func environnement() {
         let base = ["PATH": "/usr/bin", "HOME": "/Users/me", "CLAUDECODE": "1",

@@ -202,6 +202,21 @@ struct APIProtocolTests {
         #expect(params.section == "code-review" && params.sessionId == nil)
     }
 
+    @Test("moving a session between workspaces: listed, runs without asking, `none` means a workspace of its own")
+    func outilDeplacerSession() throws {
+        let names = APIToolCatalog.tools(browser: false, library: false).map(\.name)
+        #expect(names.contains("loom_session_set_workspace"))
+        #expect(APIToolCatalog.spec(for: .sessionSetWorkspace).preapprovable)
+        #expect(APIMethod.sessionSetWorkspace.allowsGlobalScope && !APIMethod.sessionSetWorkspace.requiresGlobalScope)
+        let params = try APIRequest(id: "r", method: .sessionSetWorkspace,
+                                    params: .object(["workspace": .string("none"), "section": .string("Perso")]))
+            .decodeParams(APISetWorkspaceParams.self)
+        #expect(params.section == "Perso" && APISetWorkspaceParams.meansOwnWorkspace(params.workspace))
+        #expect(APISetWorkspaceParams.meansOwnWorkspace(nil))
+        #expect(APISetWorkspaceParams.meansOwnWorkspace(" New "))
+        #expect(!APISetWorkspaceParams.meansOwnWorkspace("8E3B1C2A-0000-4000-8000-000000000001"))
+    }
+
     @Test("browser tools off: none listed, none pre-approved, nothing said about them")
     func catalogueSansNavigateur() {
         #expect(!APIToolCatalog.tools(browser: false).contains { $0.method.isBrowser })
