@@ -14,7 +14,7 @@ import SwiftUI
 /// is read against.
 enum SettingsAnchor: String, CaseIterable, Identifiable {
     case general, terminal, shortcuts
-    case sessions, sessionLaunch, instructions, badges
+    case sessions, sessionLaunch, sessionEnd, instructions, badges
     case agents, agentTools, agentEngine, agentNetwork, agentPage
     case review, reviewWorktrees, reviewCommand, scheduledReviews
     case appearance, appearanceMode, themes, documents
@@ -32,7 +32,7 @@ enum SettingsAnchor: String, CaseIterable, Identifiable {
     /// The groups in page order, each with its sub-sections.
     static let groups: [Entry] = [
         Entry(id: .general, items: [.terminal, .shortcuts]),
-        Entry(id: .sessions, items: [.sessionLaunch, .instructions, .badges]),
+        Entry(id: .sessions, items: [.sessionLaunch, .sessionEnd, .instructions, .badges]),
         Entry(id: .agents, items: [.agentTools, .agentEngine, .agentNetwork, .agentPage]),
         Entry(id: .review, items: [.reviewWorktrees, .reviewCommand, .scheduledReviews]),
         Entry(id: .appearance, items: [.appearanceMode, .themes, .documents]),
@@ -52,6 +52,7 @@ enum SettingsAnchor: String, CaseIterable, Identifiable {
         case .shortcuts: "Shortcuts"
         case .sessions: "Sessions"
         case .sessionLaunch: "Launch & sidebar"
+        case .sessionEnd: "When a session ends"
         case .instructions: "Instructions"
         case .badges: "Badges"
         case .agents: "Agents"
@@ -544,8 +545,8 @@ struct SettingsPage: View {
 
     // MARK: Sessions
 
-    /// `whole` false: the first section only — Instructions (a prompt
-    /// editor) and Badges (a colour well, a row per badge) sit below what a
+    /// `whole` false: the first section only — the session-end actions and
+    /// Instructions (prompt editors) and Badges (a colour well, a row per badge) sit below what a
     /// window shows on opening, and come a frame later.
     private func sessionsGroup(whole: Bool) -> some View {
         group(.sessions) {
@@ -562,6 +563,7 @@ struct SettingsPage: View {
                 }
             }
             if whole {
+                section(.sessionEnd) { SessionEndActionsSettings(model: model) }
                 section(.instructions) { instructionsCard }
                 section(.badges) { badgesCard }
             }
