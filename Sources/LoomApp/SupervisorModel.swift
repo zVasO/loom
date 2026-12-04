@@ -35,6 +35,9 @@ public struct SupervisorState: Codable, Equatable, Sendable {
     /// Turned down: the brief tells the supervisor not to propose them again.
     public var dismissed: [SupervisorProposal] = []
     public var applied: [Applied] = []
+    /// Cards the person closed: session id → the status it had. A card comes
+    /// back once its session's status changes. Optional: older files lack it.
+    public var closedFindings: [String: String]?
     /// Why the last pass did not end with a report.
     public var lastError: String?
     /// A pass is going on. Never stored as true: a relaunch ends it.
@@ -46,7 +49,7 @@ public struct SupervisorState: Codable, Equatable, Sendable {
     public init() {}
 
     enum CodingKeys: String, CodingKey {
-        case sessionID, lastRunAt, lastReportAt, findings, proposals, dismissed, applied, lastError
+        case sessionID, lastRunAt, lastReportAt, findings, proposals, dismissed, applied, lastError, closedFindings
     }
 }
 
@@ -333,6 +336,11 @@ extension AppModel {
     func applySupervisorReport(_ report: SupervisorReport) {
         let news = SupervisorReport.news(previous: supervisor.findings, current: report.findings)
         supervisor.findings = report.findings
+        // A closed card stays closed while its status holds; a new status reopens it.
+        if let closed = supervisor.closedFindings {
+            let current = Dictionary(report.findings.map { ($0.sessionId, $0.status.rawValue) }) { first, _ in first }
+            supervisor.closedFindings = closed.filter { current[$0.key] == $0.value }
+        }
         supervisor.proposals = report.proposals
         supervisor.lastReportAt = Date()
         if supervisorSettings.autoApply { applyAllSupervisorProposals(automatic: true) }
@@ -390,6 +398,28 @@ extension AppModel {
         supervisor.proposals.removeAll { $0.id == id }
         supervisor.dismissed.insert(proposal, at: 0)
         supervisor.dismissed = Array(supervisor.dismissed.prefix(SupervisorState.dismissedMax))
+        saveSupervisorState()
+    }
+
+    // MARK: Cards
+
+    /// The findings the sidebar shows: those the person has not closed.
+    var visibleSupervisorFindings: [SupervisorFinding] {
+        let closed = supervisor.closedFindings ?? [:]
+        return supervisor.findings.filter { closed[$0.sessionId] != $0.status.rawValue }
+    }
+
+    /// Closes a card until its session's status changes.
+    public func closeSupervisorFinding(_ finding: SupervisorFinding) {
+        var closed = supervisor.closedFindings ?? [:]
+        closed[finding.sessionId] = finding.status.rawValue
+        supervisor.closedFindings = closed
+        saveSupervisorState()
+    }
+
+    /// The closed cards show again.
+    public func reopenSupervisorFindings() {
+        supervisor.closedFindings = nil
         saveSupervisorState()
     }
 

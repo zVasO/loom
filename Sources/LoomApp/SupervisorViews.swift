@@ -102,12 +102,16 @@ struct SupervisorSidebarSection: View {
     let model: AppModel
     let onOpen: (SessionID) -> Void
     @AppStorage("loom.sessions.supervisorFolded") private var folded = false
+    /// The card whose recap is open.
+    @State private var recap: SupervisorFinding?
 
     var body: some View {
         let state = model.supervisor
         if model.supervisorSettings.enabled || !state.findings.isEmpty || !state.proposals.isEmpty {
-            let attention = state.findings.filter { $0.status.wantsAttention }
-            let waiting = state.findings.filter { $0.status == .waitingOnOthers }
+            let visible = model.visibleSupervisorFindings
+            let attention = visible.filter { $0.status.wantsAttention }
+            let waiting = visible.filter { $0.status == .waitingOnOthers }
+            let closedCount = state.findings.count - visible.count
             VStack(alignment: .leading, spacing: DefaultTheme.space(6)) {
                 header(attention: attention.count, proposals: state.proposals.count)
                 if !folded {
@@ -124,6 +128,16 @@ struct SupervisorSidebarSection: View {
                     }
                     ForEach(attention) { finding in findingRow(finding) }
                     ForEach(waiting) { finding in findingRow(finding) }
+                    if closedCount > 0 {
+                        Button(closedCount == 1 ? "1 closed card · show" : "\(closedCount) closed cards · show") {
+                            model.reopenSupervisorFindings()
+                        }
+                        .buttonStyle(.plain)
+                        .themeFont(size: 10)
+                        .foregroundStyle(DefaultTheme.mutedText)
+                        .padding(.leading, DefaultTheme.space(2))
+                        .help("A closed card comes back on its own once its session's status changes")
+                    }
                     if !state.proposals.isEmpty {
                         HStack {
                             Text(state.proposals.count == 1 ? "1 PROPOSAL" : "\(state.proposals.count) PROPOSALS")
@@ -156,6 +170,15 @@ struct SupervisorSidebarSection: View {
                         }
                     }
                 }
+            }
+            .sheet(item: $recap) { finding in
+                SupervisorRecapSheet(
+                    finding: model.supervisor.findings.first { $0.sessionId == finding.sessionId } ?? finding,
+                    title: model.supervisedTitle(finding.sessionId),
+                    lastPass: model.supervisor.lastReportAt,
+                    onOpen: { recap = nil; open(finding) },
+                    onCloseCard: { recap = nil; model.closeSupervisorFinding(finding) },
+                    onDone: { recap = nil })
             }
         }
     }
@@ -202,38 +225,14 @@ struct SupervisorSidebarSection: View {
     }
 
     private func findingRow(_ finding: SupervisorFinding) -> some View {
-        let described = Self.describe(finding.status)
-        return HStack(alignment: .top, spacing: DefaultTheme.space(8)) {
-            Image(systemName: described.symbol)
-                .font(.system(size: 11))
-                .foregroundStyle(described.color)
-                .frame(width: 14)
-                .padding(.top, DefaultTheme.space(1))
-            VStack(alignment: .leading, spacing: DefaultTheme.space(2)) {
-                Text(model.supervisedTitle(finding.sessionId))
-                    .themeFont(size: 12, weight: .semibold)
-                    .foregroundStyle(DefaultTheme.primaryText)
-                    .lineLimit(1)
-                let tags = [described.text, finding.waitingOn, finding.reference].compactMap { $0 }
-                Text(tags.joined(separator: " · "))
-                    .themeFont(size: 10, weight: .medium)
-                    .foregroundStyle(described.color)
-                    .lineLimit(1)
-                if !finding.summary.isEmpty {
-                    Text(finding.summary)
-                        .themeFont(size: 10)
-                        .foregroundStyle(DefaultTheme.secondaryText)
-                        .lineLimit(3)
-                }
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, DefaultTheme.space(9)).padding(.vertical, DefaultTheme.space(6))
-        .background(DefaultTheme.surface, in: RoundedRectangle(cornerRadius: DefaultTheme.radius(6)))
-        .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(6)).stroke(DefaultTheme.cardBorder, lineWidth: 1))
-        .contentShape(Rectangle())
-        .onTapGesture { if let uuid = UUID(uuidString: finding.sessionId) { onOpen(SessionID(uuid)) } }
-        .help(finding.summary)
+        SupervisorFindingRow(finding: finding, title: model.supervisedTitle(finding.sessionId),
+                             onShow: { recap = finding },
+                             onOpen: { open(finding) },
+                             onClose: { model.closeSupervisorFinding(finding) })
+    }
+
+    private func open(_ finding: SupervisorFinding) {
+        if let uuid = UUID(uuidString: finding.sessionId) { onOpen(SessionID(uuid)) }
     }
 
     private func proposalRow(_ proposal: SupervisorProposal) -> some View {
@@ -273,6 +272,11 @@ struct SupervisorSidebarSection: View {
         }
     }
 
+    /// "Waiting on you · PO · DP-123".
+    static func tags(_ finding: SupervisorFinding) -> [String] {
+        [describe(finding.status).text, finding.waitingOn, finding.reference].compactMap { $0 }
+    }
+
     static func describe(_ status: SupervisorFinding.Status) -> (symbol: String, color: Color, text: String) {
         switch status {
         case .needsYou: ("exclamationmark.bubble", DefaultTheme.badgeColor(for: .needsInput), "Waiting on you")
@@ -301,5 +305,137 @@ struct SupervisorSidebarSection: View {
             parts.append("last change " + applied.at.formatted(.dateTime.hour().minute()))
         }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// One card of the SUPERVISOR block: a click opens its recap; the cross,
+/// on hover, closes it until its session's status changes.
+private struct SupervisorFindingRow: View {
+    let finding: SupervisorFinding
+    let title: String
+    let onShow: () -> Void
+    let onOpen: () -> Void
+    let onClose: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        let described = SupervisorSidebarSection.describe(finding.status)
+        HStack(alignment: .top, spacing: DefaultTheme.space(8)) {
+            Image(systemName: described.symbol)
+                .font(.system(size: 11))
+                .foregroundStyle(described.color)
+                .frame(width: 14)
+                .padding(.top, DefaultTheme.space(1))
+            VStack(alignment: .leading, spacing: DefaultTheme.space(2)) {
+                Text(title)
+                    .themeFont(size: 12, weight: .semibold)
+                    .foregroundStyle(DefaultTheme.primaryText)
+                    .lineLimit(1)
+                Text(SupervisorSidebarSection.tags(finding).joined(separator: " · "))
+                    .themeFont(size: 10, weight: .medium)
+                    .foregroundStyle(described.color)
+                    .lineLimit(1)
+                if !finding.summary.isEmpty {
+                    Text(finding.summary)
+                        .themeFont(size: 10)
+                        .foregroundStyle(DefaultTheme.secondaryText)
+                        .lineLimit(3)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if hovered {
+                HoverIconButton(systemImage: "xmark", help: "Close this card — it comes back if its status changes",
+                                action: onClose)
+            }
+        }
+        .padding(.horizontal, DefaultTheme.space(9)).padding(.vertical, DefaultTheme.space(6))
+        .background(hovered ? DefaultTheme.surfaceRaised.opacity(0.5) : DefaultTheme.surface,
+                    in: RoundedRectangle(cornerRadius: DefaultTheme.radius(6)))
+        .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(6)).stroke(DefaultTheme.cardBorder, lineWidth: 1))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onShow)
+        .onHover { hovered = $0 }
+        .animation(.hover, value: hovered)
+        .contextMenu {
+            Button("Show the recap", action: onShow)
+            Button("Open the session", action: onOpen)
+            Divider()
+            Button("Close the card", action: onClose)
+        }
+    }
+}
+
+/// The recap of one card: everything the supervisor wrote about the session.
+private struct SupervisorRecapSheet: View {
+    let finding: SupervisorFinding
+    let title: String
+    let lastPass: Date?
+    let onOpen: () -> Void
+    let onCloseCard: () -> Void
+    let onDone: () -> Void
+
+    var body: some View {
+        let described = SupervisorSidebarSection.describe(finding.status)
+        VStack(alignment: .leading, spacing: DefaultTheme.space(14)) {
+            HStack(alignment: .top, spacing: DefaultTheme.space(10)) {
+                Image(systemName: described.symbol)
+                    .font(.system(size: 18))
+                    .foregroundStyle(described.color)
+                VStack(alignment: .leading, spacing: DefaultTheme.space(4)) {
+                    Text(title)
+                        .themeFont(size: 15, weight: .semibold)
+                        .foregroundStyle(DefaultTheme.primaryText)
+                        .textSelection(.enabled)
+                    Text(described.text)
+                        .themeFont(size: 12, weight: .medium)
+                        .foregroundStyle(described.color)
+                }
+            }
+            if finding.waitingOn != nil || finding.reference != nil {
+                VStack(alignment: .leading, spacing: DefaultTheme.space(4)) {
+                    if let waitingOn = finding.waitingOn { field("Waiting on", waitingOn) }
+                    if let reference = finding.reference { field("Reference", reference) }
+                }
+            }
+            ScrollView {
+                Text(finding.summary.isEmpty ? "No recap." : finding.summary)
+                    .themeFont(size: 13)
+                    .foregroundStyle(DefaultTheme.primaryText)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minHeight: 80, maxHeight: 320)
+            if let lastPass {
+                Text("Supervisor pass of " + lastPass.formatted(.dateTime.weekday(.abbreviated).hour().minute()))
+                    .themeFont(size: 11)
+                    .foregroundStyle(DefaultTheme.mutedText)
+            }
+            HStack(spacing: DefaultTheme.space(10)) {
+                Button("Close the card", action: onCloseCard)
+                    .help("Hidden until its session's status changes")
+                Spacer()
+                Button("Done", action: onDone)
+                    .keyboardShortcut(.cancelAction)
+                Button("Open the session", action: onOpen)
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(DefaultTheme.space(20))
+        .frame(width: 460)
+        .background(DefaultTheme.background)
+    }
+
+    private func field(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: DefaultTheme.space(8)) {
+            Text(label)
+                .themeFont(size: 11)
+                .foregroundStyle(DefaultTheme.mutedText)
+                .frame(width: 80, alignment: .leading)
+            Text(value)
+                .themeFont(size: 12)
+                .foregroundStyle(DefaultTheme.primaryText)
+                .textSelection(.enabled)
+        }
     }
 }
