@@ -2,7 +2,7 @@ import Testing
 import Foundation
 import LoomCore
 
-// ADR-0028: the actions run when a session ends — which ones run, the prompt
+// ADR-0029: the actions run when a session ends — which ones run, the prompt
 // they get, what survives on disk.
 
 @Suite("SessionEndActions — what runs when a session ends")

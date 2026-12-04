@@ -46,7 +46,7 @@ public enum ClaudeOneShot {
         public var resume: String?
         /// With `resume`: `--fork-session --no-session-persistence` — the run
         /// reads the conversation and adds nothing to it, nor a copy on disk
-        /// (a session-end action, ADR-0028).
+        /// (a session-end action, ADR-0029).
         public var forkWithoutSaving: Bool
         /// With inherited tools: `--add-dir` — folders the run may read and
         /// write besides `workingDirectory`.

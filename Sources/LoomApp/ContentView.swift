@@ -3884,7 +3884,7 @@ struct SessionDetailView: View {
                             followUpShown = false
                         }
                     }
-                    // ADR-0028: the global actions of Settings › Sessions, skippable here.
+                    // ADR-0029: the global actions of Settings › Sessions, skippable here.
                     let endActions = model.sessionEndActionCount(badges: item?.badges ?? [])
                     if endActions > 0 {
                         Divider().overlay(DefaultTheme.cardBorder)

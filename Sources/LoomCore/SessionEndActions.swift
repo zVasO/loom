@@ -1,6 +1,6 @@
 import Foundation
 
-/// An action Loom runs on its own each time a session ends (ADR-0028): a
+/// An action Loom runs on its own each time a session ends (ADR-0029): a
 /// prompt given to a headless claude that resumes a COPY of the session's
 /// conversation (`claude -p --resume <native> --fork-session`), so it knows
 /// everything that was said without a word added to the session itself.
