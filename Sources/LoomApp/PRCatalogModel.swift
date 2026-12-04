@@ -170,7 +170,12 @@ extension AppModel {
         if pendingClone == pending { pendingClone = nil }
         guard let projectID = await addRepositoryAsProject(pending.repo) else { return }
         guard let number = pending.number else { return }
-        if pending.startsReview {
+        if pending.startsQuest {
+            if let problem = await prepareQuest(number: number, in: projectID, repo: pending.repo,
+                                                wholeStack: pending.wholeStack) {
+                startupError = problem
+            }
+        } else if pending.startsReview {
             // The intent carried through the dialog: the clone is a project
             // now, and the review goes on as if it always had been.
             startPRReview(number: number, in: projectID, repo: pending.repo,

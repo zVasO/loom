@@ -1143,6 +1143,13 @@ public final class AppModel {
     @ObservationIgnored var questsLoaded = false
     /// The quest on show in the Quests tab, by key; nil shows the board.
     public var openQuest: String?
+    /// Quests waiting in line for a preparation slot (a stack prepared at
+    /// once, two sessions at a time), by key.
+    public internal(set) var questsQueued: Set<String> = []
+    /// A main tab something outside the window's state asked to show — a
+    /// right-click action, a quest asked for from the PRs tab. The window
+    /// switches when it changes.
+    var mainTabRequest: MainTabRequest?
     /// Every open PR waiting on the user's review, whatever the repository.
     public internal(set) var inbox: [GitHubService.PRSearchHit] = []
     public internal(set) var inboxLoading = false
@@ -1193,6 +1200,17 @@ public final class AppModel {
         /// A review was asked for (`startPRReview(reference:)`): once the
         /// clone is a project the PR does not just open, its review starts.
         public var startsReview = false
+        /// A quest was asked for (the Quests tab's field): once the clone is
+        /// a project, the PR's quest — or its stack's — is prepared.
+        public var startsQuest = false
+        public var wholeStack = false
+    }
+
+    /// One request to show a main tab: a new id each time, so the same tab
+    /// asked twice is still a change.
+    struct MainTabRequest: Equatable {
+        let tab: MainTab
+        let id = UUID()
     }
 
     // MARK: PR filters
@@ -1701,6 +1719,23 @@ public final class AppModel {
             best = (pr, entry.fetchedAt)
         }
         return best?.pr
+    }
+
+    /// Every open PR the model holds for a project, whatever list it came
+    /// from (each filter has its own), the freshest row of each: a stack
+    /// must not lose a layer because the filter on screen hides it.
+    func knownPullRequests(in projectID: ProjectID) -> [GitHubService.PullRequest] {
+        var best: [Int: (pr: GitHubService.PullRequest, fetchedAt: Date)] = [:]
+        for (listKey, entry) in prLists where listKey.projectID == projectID {
+            for pr in entry.prs {
+                if let current = best[pr.number], current.fetchedAt >= entry.fetchedAt { continue }
+                best[pr.number] = (pr, entry.fetchedAt)
+            }
+        }
+        for tab in prTabs.tabs where tab.projectID == projectID {
+            best[tab.pr.number] = (tab.pr, .distantFuture)
+        }
+        return best.values.map(\.pr).sorted { $0.number < $1.number }
     }
 
     /// The review of a project's PR known by its number alone — what
