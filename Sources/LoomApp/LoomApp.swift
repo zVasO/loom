@@ -65,7 +65,7 @@ struct LoomApp: App {
                     NotificationCenter.default.post(name: .loomNewSessionInProject, object: nil)
                 }
                 .keyboardShortcut(KeyEquivalent(keyNewSession.first ?? "n"), modifiers: [.command, .shift])
-                Button("New tab in the stack") {
+                Button("New tab in the workspace") {
                     NotificationCenter.default.post(name: .loomNewTab, object: nil)
                 }
                 .keyboardShortcut(KeyEquivalent(keyNewTab.first ?? "t"), modifiers: .command)
@@ -119,8 +119,11 @@ extension Notification.Name {
     static let loomNewSession = Notification.Name("loom.newSession")
     /// ⌘⇧N — the project picker first (searchable), then the session.
     static let loomNewSessionInProject = Notification.Name("loom.newSessionInProject")
-    /// ⌘T — contextual: web tab in the browser, terminal in a session.
+    /// ⌘T — contextual: web tab in the browser, terminal in a terminal,
+    /// another claude in the workspace everywhere else.
     static let loomNewTab = Notification.Name("loom.newTab")
+    /// A session just opened takes the keyboard: its id as the object.
+    static let loomFocusSession = Notification.Name("loom.focusSession")
     /// ⌘⇧A — select everything the terminal pane holds.
     static let loomSelectAllTerminal = Notification.Name("loom.selectAllTerminal")
     /// ⌘⇧B — the browser beside the selected session's terminal.

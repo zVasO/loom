@@ -49,6 +49,23 @@ struct SlashCompletionTests {
         #expect(!SlashCompletion.matches("sr", in: catalog).map(\.name).contains("clear"))
     }
 
+    @Test("each letter narrows: letters scattered through a name do not match")
+    func narrows() {
+        let catalog = [command("clear"), command("resume"), command("model"), command("permissions")]
+        #expect(SlashCompletion.matches("re", in: catalog).map(\.name) == ["resume"])
+        #expect(SlashCompletion.matches("m", in: catalog).map(\.name) == ["model"])
+        #expect(SlashCompletion.matches("mis", in: catalog).map(\.name) == ["permissions"],
+                "held inside the name")
+        #expect(SlashCompletion.matches("clx", in: catalog).isEmpty)
+    }
+
+    @Test("word starts thread through the name, whole words or a few letters each")
+    func threads() {
+        let catalog = [command("security-review"), command("release-notes"), command("clear")]
+        #expect(SlashCompletion.matches("secrev", in: catalog).map(\.name) == ["security-review"])
+        #expect(SlashCompletion.matches("rn", in: catalog).map(\.name) == ["release-notes"])
+    }
+
     @Test("the description is searched last; nothing matching offers nothing")
     func description() {
         let catalog = [command("compact", "Summarize the conversation"), command("clear", "Start afresh")]

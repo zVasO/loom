@@ -195,10 +195,9 @@ public struct TerminalScreenView: View {
         var contentTop: CGFloat = 0
     }
 
-    /// A selection held at the viewport's edge: the way it scrolls (+1 down,
-    /// -1 up, 0 not), and where across the pointer is.
-    @State private var edgeDirection = 0
-    @State private var edgeX: CGFloat = 0
+    /// Where the drag last stood, in the content's space: a selection held
+    /// past the edge follows it as the content scrolls under it.
+    @State private var dragPoint: CGPoint?
 
     public var body: some View {
         let cell = TerminalMetrics.cellSize
@@ -245,6 +244,16 @@ public struct TerminalScreenView: View {
                 // leaves the measured size alone, so it cannot move the bottom anchor.
                 .overlay(alignment: .topLeading) { selectionLayer }
                 .overlay(alignment: .topLeading) { linkLayer }
+                // A selection dragged past the top or the bottom scrolls on,
+                // faster the farther the pointer goes, as a web page does:
+                // the head follows the pointer over what scrolls in.
+                .background(SelectionAutoScroll(replaysDrag: false) { moved in
+                    guard dragging, !openingLink, lastPress?.count == 1, var point = dragPoint else { return }
+                    point.y += moved
+                    dragPoint = point
+                    let head = position(at: point)
+                    if selection.head != head { selection.head = head }
+                })
                 // Named HERE, on the padded content: the drag then reports positions
                 // already free of the scroll offset, and `- gridInset` is the only
                 // correction left.
@@ -274,26 +283,6 @@ public struct TerminalScreenView: View {
             .onPreferenceChange(ContentEndKey.self) { probe.contentEnd = $0 }
             .onPreferenceChange(ViewportHeightKey.self) { probe.viewportHeight = $0 }
             .onPreferenceChange(ContentTopKey.self) { probe.contentTop = $0 }
-            // A selection held at the edge: the view scrolls a row at a time
-            // and the selection follows, as in any terminal.
-            .task(id: edgeDirection) {
-                guard edgeDirection != 0 else { return }
-                while !Task.isCancelled, dragging, edgeDirection != 0 {
-                    let top = -probe.contentTop
-                    if let visible = TerminalMetrics.visibleRows(top: top, height: probe.viewportHeight,
-                                                                 rows: contentRows) {
-                        let index = edgeDirection > 0 ? min(contentRows - 1, visible.upperBound + 1)
-                                                      : max(0, visible.lowerBound - 1)
-                        proxy.scrollTo(historyBase + index, anchor: edgeDirection > 0 ? .bottom : .top)
-                        let y = TerminalMetrics.gridInset + (CGFloat(index) + 0.5) * cell.height
-                        let column = TerminalMetrics.boundary(at: CGPoint(x: edgeX, y: y), rows: contentRows,
-                                                              cols: screen.geometry.cols).col
-                        let head = TerminalPosition(row: historyBase + index, col: column)
-                        if selection.head != head { selection.head = head }
-                    }
-                    try? await Task.sleep(for: .milliseconds(45))
-                }
-            }
             // Past the scrollback cap the history stops growing: a line is trimmed
             // for each one pushed, the content keeps its SIZE, and the bottom anchor
             // — which only re-applies on a size change — never fires again while the
@@ -402,17 +391,13 @@ public struct TerminalScreenView: View {
                 // drag samples faster than the cell under it moves.
                 let mode: TerminalSelection.Mode = NSEvent.modifierFlags.contains(.option) ? .block : .linear
                 if selection.mode != mode { selection.mode = mode }
+                dragPoint = value.location
                 let head = position(at: value.location)
                 if selection.head != head { selection.head = head }
-                // At the viewport's edge, or past it: the view scrolls on.
-                let direction = TerminalMetrics.edgeDirection(y: value.location.y, top: -probe.contentTop,
-                                                              height: probe.viewportHeight)
-                if direction != 0 { edgeX = value.location.x }
-                if edgeDirection != direction { edgeDirection = direction }
             }
             .onEnded { value in
                 dragging = false
-                if edgeDirection != 0 { edgeDirection = 0 }
+                dragPoint = nil
                 if openingLink {
                     openingLink = false
                     return
