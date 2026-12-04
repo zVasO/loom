@@ -226,6 +226,10 @@ struct ContentView: View {
             settingsFocus = .scheduledReviews
             tab = .settings
         }
+        .onChange(of: model.supervisorSettingsRequest) {
+            settingsFocus = .supervisor
+            tab = .settings
+        }
         // A session a workflow, a run or the PRs sidebar asked to show — from any tab.
         .onChange(of: model.workflows.sessionToOpen) {
             guard let id = model.workflows.sessionToOpen else { return }
@@ -656,8 +660,22 @@ struct ContentView: View {
         }
 
         // Themes — quick-apply, filterable by name; and the appearance.
-        for family in ThemeStore.shared.families {
-            actions.append(PaletteAction(id: "theme.\(family.name)", icon: "paintpalette",
+        // "Change theme…" shows in the launcher pose and narrows the palette
+        // to them, on the theme in use.
+        let themes = ThemeStore.shared
+        let globalTheme = themes.globalFamilyName
+        let projectTheme = model.selectedProject.flatMap { themes.projectThemeName($0) }
+        actions.append(PaletteAction(id: "act.changeTheme", icon: "paintpalette",
+                                     title: "Change theme…",
+                                     subtitle: projectTheme.map { "\(globalTheme) — this project uses \($0)" }
+                                         ?? "Now \(globalTheme)",
+                                     section: "Actions",
+                                     scope: PaletteScope(section: "Theme", placeholder: "Search themes…",
+                                                         selects: "theme.\(globalTheme)")) {})
+        for family in themes.families {
+            let inUse = family.name == globalTheme
+            actions.append(PaletteAction(id: "theme.\(family.name)",
+                                         icon: inUse ? "checkmark.circle.fill" : "paintpalette",
                                          title: "Set theme: \(family.name)",
                                          subtitle: "\(family.variantLightName) · \(family.variantDarkName)",
                                          section: "Theme") {
@@ -2559,6 +2577,8 @@ struct SessionsView: View {
     private var sidebar: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: DefaultTheme.space(14)) {
+                // What the supervisor found waits on top: the sessions that want you.
+                SupervisorSidebarSection(model: model) { selected = .session($0) }
                 HStack(spacing: DefaultTheme.space(6)) {
                     Text("WORKSPACES")
                         .themeFont(size: 10.5, weight: .medium, design: .monospaced, kerning: 0.53)
@@ -3863,6 +3883,21 @@ struct SessionDetailView: View {
                             model.setFollowUp(followUpDraft, for: sessionID)
                             followUpShown = false
                         }
+                    }
+                    // ADR-0028: the global actions of Settings › Sessions, skippable here.
+                    let endActions = model.sessionEndActionCount(badges: item?.badges ?? [])
+                    if endActions > 0 {
+                        Divider().overlay(DefaultTheme.cardBorder)
+                        Toggle(isOn: Binding(
+                            get: { !model.sessionEndSkips.contains(sessionID) },
+                            set: { model.setSkipsSessionEndActions(!$0, for: sessionID) })) {
+                            Text(endActions == 1 ? "…and run my end-of-session action"
+                                 : "…and run my \(endActions) end-of-session actions")
+                                .themeFont(size: 12)
+                                .foregroundStyle(DefaultTheme.primaryText)
+                        }
+                        .toggleStyle(.checkbox)
+                        .help("The actions set in Settings › Sessions › When a session ends")
                     }
                 }
                 .padding(DefaultTheme.space(14))

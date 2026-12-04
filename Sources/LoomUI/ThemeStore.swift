@@ -374,6 +374,23 @@ public struct ThemeFamily: Identifiable, Codable, Equatable, Sendable, Hashable 
                             tokens: colorsOnly ? variant.colorsOnly : variant)
     }
 
+    /// `palette(dark:)`, built once per family and variant: a palette goes
+    /// through the legibility pass (`sanitized`), a few hundred contrast
+    /// sums — and the Settings' theme grid asks for two per card, on every
+    /// pass. Keyed on the whole family: a theme re-imported under the same
+    /// name has other tokens, and gets its own palette.
+    @MainActor
+    public func cachedPalette(dark: Bool) -> ThemePalette {
+        let key = PaletteMemo.Key(family: self, dark: dark)
+        if let cached = PaletteMemo.palettes[key] { return cached }
+        // A theme edited over and over leaves its old versions behind:
+        // dropped all at once, past what the gallery and the user's own hold.
+        if PaletteMemo.palettes.count >= 256 { PaletteMemo.palettes.removeAll() }
+        let built = palette(dark: dark)
+        PaletteMemo.palettes[key] = built
+        return built
+    }
+
     /// A family name, or a variant's name (what the settings stored before
     /// families existed: "Tokyo Night", "Solarized Light"…) → the family.
     public static func resolve(_ name: String, in families: [ThemeFamily]) -> ThemeFamily? {
@@ -390,6 +407,17 @@ public struct ThemeFamily: Identifiable, Codable, Equatable, Sendable, Hashable 
             .joined(separator: "-")
         return collapsed.isEmpty ? "theme" : collapsed
     }
+}
+
+/// The palettes `ThemeFamily.cachedPalette(dark:)` built.
+@MainActor
+private enum PaletteMemo {
+    struct Key: Hashable {
+        let family: ThemeFamily
+        let dark: Bool
+    }
+
+    static var palettes: [Key: ThemePalette] = [:]
 }
 
 /// A theme's look in a document (an artifact): what colours alone do not

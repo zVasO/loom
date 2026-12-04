@@ -597,6 +597,8 @@ public final class AppModel {
             prepareAgentChromium()
             reindexAllSessions()
             startReviewSchedules()
+            startSupervisor()
+            loadSessionEndActions()
             workflows.load()
         } catch {
             if case IPCError.anotherInstanceRunning = error {
@@ -1169,6 +1171,17 @@ public final class AppModel {
     public internal(set) var autoReviewRun: AutoReviewRun?
     /// Wakes every half minute to start the runs that are due.
     @ObservationIgnored var reviewScheduleClock: Task<Void, Never>?
+
+    // MARK: Session supervisor — the logic lives in SupervisorModel.swift
+
+    /// How often it runs, whether it applies on its own, its prompt.
+    public internal(set) var supervisorSettings = SupervisorSettings()
+    /// The last pass's findings, its proposals waiting on the person, the log.
+    public internal(set) var supervisor = SupervisorState()
+    /// Wakes every half minute to start a pass when one is due.
+    @ObservationIgnored var supervisorClock: Task<Void, Never>?
+    /// Settings asked to open on the supervisor.
+    var supervisorSettingsRequest: UUID?
     var repoCatalogCache: RepoCatalogCache { RepoCatalogCache(directory: supportDirectory) }
 
     public struct PendingClone: Equatable {
@@ -2246,6 +2259,24 @@ public final class AppModel {
     /// a follow-up only makes sense for a session alive in this app run.
     public private(set) var followUps: [SessionID: String] = [:]
 
+    // MARK: Session-end actions (ADR-0028) — the logic lives in SessionEndActionsModel.swift
+
+    /// The actions run when any session ends, and their recent runs.
+    public internal(set) var sessionEndActions = SessionEndActionState()
+    /// Sessions the user told to end without them (the follow-up popover).
+    /// In-memory, as the follow-ups: it only means something for a live session.
+    public internal(set) var sessionEndSkips: Set<SessionID> = []
+
+    /// A session's record, for the session-end actions.
+    func sessionEndRecord(_ id: SessionID) -> SessionRecord? {
+        (try? store?.session(id: id)) ?? nil
+    }
+
+    /// The folder a session worked in, if it is still there.
+    func sessionDirectory(for record: SessionRecord) -> URL? {
+        workingDirectory(worktreePath: record.worktreePath, project: project(record.projectID))
+    }
+
     public func setFollowUp(_ prompt: String?, for id: SessionID) {
         let cleaned = prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if cleaned.isEmpty {
@@ -3175,6 +3206,8 @@ public final class AppModel {
                 if let next = followUps.removeValue(forKey: closed) {
                     Task { await self.launchSession(prompt: next, in: closedProject) }
                 }
+                // ADR-0028: the global session-end actions, in the background.
+                runSessionEndActions(for: closed, endState: update.state)
             } else if let index {
                 sessions[index].state = update.state
             }

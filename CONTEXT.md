@@ -41,6 +41,10 @@ _Avoid_ : chat (la vue conversation est autre chose), canal, conversation (une c
 Un bloc de l'onglet Sessions, sous les projets, où l'on range des workspaces : CODE REVIEW, celle de Loom (les sessions nées de l'onglet PR y vont d'elles-mêmes), et celles que l'utilisateur crée, renomme, réordonne et supprime. Un workspace y est rangé par le menu « Move to » de sa carte, en le glissant sur le titre d'une section (tri manuel), ou par l'API (`session.setSection`, `loom section set`) ; rangé à la main, il y reste, même une revue que CODE REVIEW prendrait. Supprimer une section ne ferme rien : ses workspaces retournent où les règles les mettent. Un rangement d'affichage, comme un badge.
 _Avoid_ : bloc (« bloc » désigne déjà les blocs de workflow, ADR-0020), dossier, groupe (le groupe est celui d'un projet)
 
+**Superviseur** :
+Une session claude que Loom réveille toutes les X minutes (Réglages › Sessions › Supervisor, ADR-0030) pour passer les sessions en revue : laquelle attend l'utilisateur, laquelle attend un tiers (la PO sur un ticket) et si la réponse est arrivée. Il propose aussi des noms et des sections ; ses propositions s'appliquent au clic, ou d'elles-mêmes en mode automatique. Il lit, ne tape jamais dans une autre session.
+_Avoid_ : agent de fond, daemon, watcher
+
 **Worktree** :
 Checkout Git isolé créé pour une session, sur sa propre branche. Détruit ou conservé indépendamment de la session.
 
@@ -75,6 +79,10 @@ _Avoid_ : log, historique (« historique » = la liste des sessions passées)
 **Vue conversation** :
 La seconde façon de voir une session dans l'onglet Sessions (ADR-0023) : la conversation de sa session native en messages — Markdown rendu, appels d'outils repliés, champ de réponse —, lue dans le fichier `.jsonl` que l'agent tient lui-même. L'autre est son terminal, où l'agent tourne et où l'on répond à ses demandes de permission ; « Terminal | Chat » passe de l'une à l'autre. Ce qu'on y écrit est tapé dans le terminal.
 _Avoid_ : transcript (c'est l'enregistrement d'un terminal), historique (la liste des sessions passées)
+
+**Action de fin de session** :
+Un prompt, réglé une fois pour toutes dans Réglages › Sessions, que Loom donne à un claude en arrière-plan chaque fois qu'une session se termine (ADR-0028) : claude reprend une copie de la conversation de la session native, sans rien y ajouter, et ne touche qu'aux fichiers du dossier de la session et de celui de l'action (un vault Obsidian, un journal). Deux préréglages : la note Obsidian du ticket, le journal des points bloquants. À ne pas confondre avec la suite mise en file par le bouton ↳ d'une session, qui lance une nouvelle session visible.
+_Avoid_ : hook (les hooks sont ceux de Claude Code, ADR-0005), post-session, tâche de fin
 
 **Reprise** :
 Relance d'une session `interrupted` via le mécanisme natif de l'agent (ex. `claude --resume <session native>`).
