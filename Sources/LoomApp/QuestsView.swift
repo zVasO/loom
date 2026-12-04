@@ -1491,11 +1491,15 @@ struct QuestScreenView: View {
 // MARK: - Code
 
 /// A hunk or an extract, line by line, with its numbers; a click on a line
-/// hands its key to the screen.
+/// hands its key to the screen. Coloured by language like the PR diff: the
+/// card paints plain, then swaps the highlight.js colours in once computed.
 struct QuestCodeCardView: View {
     let card: QuestCodeCard
     let marks: [QuestLineKey: Mark]
     let onLine: (QuestLineKey) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var highlights = DiffHighlights.none
 
     enum Mark { case selected, right, wrong, finding }
 
@@ -1531,6 +1535,42 @@ struct QuestCodeCardView: View {
         .background(DefaultTheme.contentBackground)
         .clipShape(RoundedRectangle(cornerRadius: DefaultTheme.radius(6)))
         .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(6)).strokeBorder(DefaultTheme.line, lineWidth: 1))
+        .task(id: HighlightKey(card: card, dark: colorScheme == .dark)) {
+            let file = Self.diffFile(card)
+            let coloured = await SharedHighlighters.shared.highlight([file], dark: colorScheme == .dark)
+            guard !Task.isCancelled else { return }
+            if highlights != coloured { highlights = coloured }
+        }
+    }
+
+    private struct HighlightKey: Equatable {
+        let card: QuestCodeCard
+        let dark: Bool
+    }
+
+    /// The card as a one-hunk diff, the shape `DiffHighlighter` reads: each
+    /// side is highlighted as one document, so a comment or a string that
+    /// spans lines keeps its colour.
+    static func diffFile(_ card: QuestCodeCard) -> DiffParser.File {
+        let lines = card.lines.map { line -> DiffParser.Line in
+            let kind: DiffParser.LineKind = switch line.kind {
+            case .addition: .addition
+            case .deletion: .deletion
+            case .context: .context
+            }
+            return DiffParser.Line(kind: kind, text: line.text, oldNumber: line.old, newNumber: line.new)
+        }
+        return DiffParser.File(path: card.file, hunks: [DiffParser.Hunk(header: card.caption, lines: lines)])
+    }
+
+    /// A deletion reads from the old side; anything else from the new side,
+    /// or the old one when an extract only carries old numbers.
+    private func coloured(_ line: QuestCodeLine) -> AttributedString? {
+        if line.kind == .deletion {
+            return highlights.line(path: card.file, isOld: true, number: line.old)
+        }
+        return highlights.line(path: card.file, isOld: false, number: line.new)
+            ?? highlights.line(path: card.file, isOld: true, number: line.old)
     }
 
     private var cut: some View {
@@ -1573,9 +1613,10 @@ struct QuestCodeCardView: View {
                 .themeFont(size: 11, design: .monospaced)
                 .foregroundStyle(line.kind == .addition ? DefaultTheme.groupHeader
                                  : line.kind == .deletion ? DefaultTheme.danger : DefaultTheme.mutedText)
-            Text(line.text)
+            Text(coloured(line) ?? AttributedString(line.text))
                 .themeFont(size: 11, design: .monospaced)
-                .foregroundStyle(line.kind == .context ? DefaultTheme.primaryText.opacity(0.75) : DefaultTheme.primaryText)
+                .foregroundStyle(DefaultTheme.primaryText)
+                .opacity(line.kind == .context ? 0.75 : 1)
                 .lineLimit(nil)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
