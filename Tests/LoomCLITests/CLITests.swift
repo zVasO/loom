@@ -51,6 +51,19 @@ struct CLIParseTests {
         #expect(throws: CLI.ParseError.self) { try CLI.parse(["section", "frobnicate"]) }
     }
 
+    @Test("session move: into a workspace by its id, or out of its own — then filed with --section")
+    func deplacerSession() throws {
+        let id = "8E3B1C2A-0000-4000-8000-000000000001"
+        #expect(try CLI.parse(["session", "move", id]).0 == .sessionMove(workspace: id, section: nil))
+        #expect(try CLI.parse(["session", "move", "none"]).0 == .sessionMove(workspace: nil, section: nil))
+        let (filed, options) = try CLI.parse(["session", "move", "none", "--section", "Code review"])
+        #expect(filed == .sessionMove(workspace: nil, section: "Code review"))
+        #expect(options.section == "Code review")
+        #expect(throws: CLI.ParseError.self) { try CLI.parse(["session", "move"]) }
+        #expect(throws: CLI.ParseError.self) { try CLI.parse(["session", "move", id, "--section", "Perso"]) }
+        #expect(throws: CLI.ParseError.self) { try CLI.parse(["badge", "list", "--section", "Perso"]) }
+    }
+
     @Test("library verbs (ADR-0020): the tool by its short name, JSON or its one obvious value")
     func verbesBibliotheque() throws {
         #expect(try CLI.parse(["library", "reference"]).0 == .library(.libraryReference, .object([:])))

@@ -30,7 +30,7 @@ Un shell libre supplémentaire ouvert dans le même worktree qu'une session.
 _Avoid_ : onglet (terme UI, pas domaine)
 
 **Workspace** :
-La carte d'une session dans l'onglet Sessions : son nom, ses badges, sa branche en tête, puis une ligne par enfant — la session claude d'origine, les autres sessions claude ouvertes dans le même worktree, ses terminaux secondaires, ses navigateurs, le navigateur de l'agent, son onglet Git. L'en-tête porte, au survol, une icône par type d'enfant à ouvrir et la croix qui ferme tout le workspace ; un enfant ne porte que sa croix. Les workspaces se regroupent par dossier (projet) ou en une seule liste, et se trient à la main (glisser), par date de création ou par nom — CODE REVIEW suit le même choix.
+La carte d'une session dans l'onglet Sessions : son nom, ses badges, sa branche en tête, puis une ligne par enfant — la session claude d'origine, les autres sessions claude ouvertes dans le même worktree, ses terminaux secondaires, ses navigateurs, le navigateur de l'agent, son onglet Git. L'en-tête porte, au survol, une icône par type d'enfant à ouvrir et la croix qui ferme tout le workspace ; un enfant ne porte que sa croix. L'en-tête tient en trois lignes : le nom, les badges et la branche, puis les actions (une icône par type d'enfant, la croix à droite). Une session claude d'un workspace peut le quitter : glissée sur une autre carte, ou par « Move to › Into Workspace », elle devient une ligne de cet autre workspace (elle garde son dossier et sa branche) ; glissée sur le titre d'une section ou de son projet, ou par « Move to › New Workspace », elle devient un workspace à elle, rangé là. Un workspace seul (sans autre session, terminal ni navigateur) peut aussi entrer dans un autre. API : `session.setWorkspace`, `loom session move`. Les workspaces se regroupent par dossier (projet) ou en une seule liste, et se trient à la main (glisser), par date de création ou par nom — CODE REVIEW suit le même choix.
 _Avoid_ : pile, stack (anciens noms de la carte), projet (le projet est le dossier)
 
 **Section** :
@@ -71,6 +71,10 @@ _Avoid_ : log, historique (« historique » = la liste des sessions passées)
 **Vue conversation** :
 La seconde façon de voir une session dans l'onglet Sessions (ADR-0023) : la conversation de sa session native en messages — Markdown rendu, appels d'outils repliés, champ de réponse —, lue dans le fichier `.jsonl` que l'agent tient lui-même. L'autre est son terminal, où l'agent tourne et où l'on répond à ses demandes de permission ; « Terminal | Chat » passe de l'une à l'autre. Ce qu'on y écrit est tapé dans le terminal.
 _Avoid_ : transcript (c'est l'enregistrement d'un terminal), historique (la liste des sessions passées)
+
+**Action de fin de session** :
+Un prompt, réglé une fois pour toutes dans Réglages › Sessions, que Loom donne à un claude en arrière-plan chaque fois qu'une session se termine (ADR-0028) : claude reprend une copie de la conversation de la session native, sans rien y ajouter, et ne touche qu'aux fichiers du dossier de la session et de celui de l'action (un vault Obsidian, un journal). Deux préréglages : la note Obsidian du ticket, le journal des points bloquants. À ne pas confondre avec la suite mise en file par le bouton ↳ d'une session, qui lance une nouvelle session visible.
+_Avoid_ : hook (les hooks sont ceux de Claude Code, ADR-0005), post-session, tâche de fin
 
 **Reprise** :
 Relance d'une session `interrupted` via le mécanisme natif de l'agent (ex. `claude --resume <session native>`).

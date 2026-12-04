@@ -140,6 +140,44 @@ extension AppModel {
                                    message: "no section \(params.section ?? "") (see loom_section_list)")
                 }
                 return .ok(request.id, try apiSession(id))
+            case .sessionSetWorkspace:
+                let params = try request.decodeParams(APISetWorkspaceParams.self)
+                let id = try targetSession(scope, named: params.sessionId)
+                guard knowsSession(id) else {
+                    throw APIError(code: .notFound, message: "no session \(id.rawValue.uuidString)")
+                }
+                guard sessions.first(where: { $0.id == id })?.isShell != true else {
+                    throw APIError(code: .invalidParams, message: "a terminal follows its session: move the session")
+                }
+                if APISetWorkspaceParams.meansOwnWorkspace(params.workspace) {
+                    var sectionID: String?
+                    if !WorkspaceSections.meansProject(params.section) {
+                        guard let ref = params.section, let section = workspaceSections.section(ref) else {
+                            throw APIError(code: .notFound,
+                                           message: "no section \(params.section ?? "") (see loom_section_list)")
+                        }
+                        sectionID = section.id
+                    }
+                    detachSession(id, fileIn: sectionID)
+                } else {
+                    guard let raw = params.workspace, let uuid = UUID(uuidString: raw.trimmingCharacters(in: .whitespaces)),
+                          knowsSession(SessionID(uuid)) else {
+                        throw APIError(code: .notFound,
+                                       message: "no workspace \(params.workspace ?? "") (a session id, see loom_sessions_list)")
+                    }
+                    guard params.section == nil else {
+                        throw APIError(code: .invalidParams,
+                                       message: "section goes with a workspace of its own: a row shows where its workspace shows")
+                    }
+                    // A terminal's id stands for its session's workspace.
+                    let target = stackParentID(of: SessionID(uuid))
+                    do {
+                        try moveSession(id, intoWorkspace: target)
+                    } catch let problem as WorkspaceMembers.Problem {
+                        throw APIError(code: .conflict, message: problem.description)
+                    }
+                }
+                return .ok(request.id, try apiSession(id))
             case .badgeList:
                 return .ok(request.id, APIBadgeListResult(badges: apiBadges))
             case .badgeCreate:
@@ -197,6 +235,11 @@ extension AppModel {
         }
     }
 
+    /// A session Loom knows: live, or recorded and not archived.
+    private func knowsSession(_ id: SessionID) -> Bool {
+        sessions.contains { $0.id == id } || allRecords.contains { $0.id == id && $0.state != .archived }
+    }
+
     /// A section write, its problems as the API's errors.
     private func sectionWrite(_ write: () throws -> Void) throws {
         do {
@@ -248,6 +291,7 @@ extension AppModel {
                           worktreePath: record.worktreePath,
                           badges: live?.badges ?? record.badges,
                           createdAt: Self.isoFormatter.string(from: record.createdAt),
-                          section: sectionPlacement(of: record.id))
+                          section: sectionPlacement(of: record.id),
+                          workspace: workspaceParent(of: record.id)?.rawValue.uuidString)
     }
 }
