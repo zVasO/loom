@@ -663,6 +663,11 @@ struct QuestScreenView: View {
     @State private var line: QuestLineKey?
     @State private var confidence: QuestConfidence = .fairly
     @State private var discussion = ""
+    /// The lines picked to ask about, once the round is answered: a click
+    /// sets the start, a shift-click on the same card the end.
+    @State private var excerptCard: String?
+    @State private var excerptFrom: QuestLineKey?
+    @State private var excerptTo: QuestLineKey?
     @State private var findingLine: QuestLineKey?
     @State private var findingNote = ""
     @State private var findingSeverity: QuestSeverity = .important
@@ -893,7 +898,8 @@ struct QuestScreenView: View {
                     .foregroundStyle(DefaultTheme.accentInk)
             }
             if !round.intro.isEmpty { MarkdownBlockView(round.intro, size: 12.5) }
-            cards(round.cards, question: round.question, answer: answer)
+            cards(round, answer: answer)
+            if let excerpt = selectedExcerpt(in: round) { excerptBar(round, excerpt) }
             if let finding = findingLine { findingComposer(finding) }
             if let question = round.question {
                 questionBlock(round, question, answer: answer, voided: voided)
@@ -904,10 +910,16 @@ struct QuestScreenView: View {
         }
     }
 
-    /// The round's code: a line click answers a line question; anywhere
-    /// else it starts a finding of the reviewer's own.
-    private func cards(_ cards: [QuestCodeCard], question: PlayableQuestion?, answer: QuestAnswerRecord?) -> some View {
+    /// The round's code. Before the answer, a line click answers a line
+    /// question, and anywhere else starts a finding of the reviewer's own.
+    /// Once the round is answered (or has no question), a click selects the
+    /// line and a shift-click extends it, as in the Review diff: the bar
+    /// under the code explains the lines or flags them as a finding.
+    private func cards(_ round: PlayableRound, answer: QuestAnswerRecord?) -> some View {
+        let question = round.question
+        let cards = round.cards
         let isLineQuestion = question?.type == .line && answer == nil
+        let selects = canExplain(round)
         var marks: [QuestLineKey: QuestCodeCardView.Mark] = [:]
         if let line { marks[line] = .selected }
         if let answer, let question, question.type == .line {
@@ -916,16 +928,95 @@ struct QuestScreenView: View {
         }
         for finding in progress.findings { marks[finding.key] = marks[finding.key] ?? .finding }
         if let findingLine { marks[findingLine] = .selected }
+        if selects, let excerpt = selectedExcerpt(in: round) {
+            for key in excerpt.keys { marks[key] = .excerpt }
+        }
         return VStack(alignment: .leading, spacing: DefaultTheme.space(10)) {
             ForEach(cards) { card in
                 QuestCodeCardView(card: card, marks: marks) { key in
-                    if isLineQuestion { line = key } else { findingLine = key; findingNote = "" }
+                    if selects {
+                        select(key, in: card)
+                    } else if isLineQuestion {
+                        line = key
+                    } else {
+                        findingLine = key
+                        findingNote = ""
+                    }
                 }
             }
-            Text(isLineQuestion ? "Click the line you mean." : "Spotted something else? Click its line.")
+            Text(isLineQuestion ? "Click the line you mean."
+                 : selects ? "Click a line, shift-click to extend: have it explained, or flag what you spotted."
+                 : "Spotted something else? Click its line.")
                 .themeFont(size: 11)
                 .foregroundStyle(DefaultTheme.mutedText)
         }
+    }
+
+    /// Explaining gives the answer away: only once it is given, or on a
+    /// round with nothing to answer.
+    private func canExplain(_ round: PlayableRound) -> Bool {
+        round.question == nil || progress.answers[round.id] != nil
+    }
+
+    private func select(_ key: QuestLineKey, in card: QuestCodeCard) {
+        if NSEvent.modifierFlags.contains(.shift), excerptCard == card.id, excerptFrom != nil {
+            excerptTo = key
+        } else if excerptCard == card.id, excerptFrom == key, excerptTo == nil {
+            clearExcerpt()
+        } else {
+            excerptCard = card.id
+            excerptFrom = key
+            excerptTo = nil
+        }
+    }
+
+    private func clearExcerpt() {
+        excerptCard = nil
+        excerptFrom = nil
+        excerptTo = nil
+    }
+
+    private func selectedExcerpt(in round: PlayableRound) -> QuestExcerpt? {
+        guard canExplain(round), let excerptFrom,
+              let card = round.cards.first(where: { $0.id == excerptCard }) else { return nil }
+        return QuestExcerpt(card: card, from: excerptFrom, to: excerptTo)
+    }
+
+    /// What is selected, and what to do with it — the Quest side of the
+    /// Review diff's selection bar.
+    private func excerptBar(_ round: PlayableRound, _ excerpt: QuestExcerpt) -> some View {
+        HStack(spacing: DefaultTheme.space(10)) {
+            MonoTag(excerpt.label, color: DefaultTheme.primaryText)
+            Text(excerpt.lines.count == 1 ? "1 line" : "\(excerpt.lines.count) lines")
+                .themeFont(size: 11)
+                .foregroundStyle(DefaultTheme.mutedText)
+            Spacer(minLength: 8)
+            AccentButton("Explain these lines", systemImage: "sparkles") {
+                ask(round, "Explain these lines: what they do and why they matter in this PR.", excerpt: excerpt)
+            }
+            .keyboardShortcut("e", modifiers: .command)
+            .help("Ask the review session to explain the selection (⌘E)")
+            if let first = excerpt.lines.lazy.compactMap({ $0.key(file: excerpt.file) }).first {
+                GhostButton("Flag a finding", systemImage: "flag") {
+                    findingLine = first
+                    findingNote = ""
+                }
+            }
+            HoverIconButton(systemImage: "xmark", help: "Clear the selection") { clearExcerpt() }
+        }
+        .padding(.horizontal, DefaultTheme.space(10))
+        .padding(.vertical, DefaultTheme.space(6))
+        .background(DefaultTheme.surface, in: RoundedRectangle(cornerRadius: DefaultTheme.radius(8)))
+        .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(8))
+            .strokeBorder(DefaultTheme.accent.opacity(0.5), lineWidth: 1))
+    }
+
+    /// A question to the review session about this round — the selected
+    /// lines with it when there are some — and the drawer opens on its answer.
+    private func ask(_ round: PlayableRound, _ text: String, excerpt: QuestExcerpt?) {
+        model.discussQuestPoint(key, level: level.index, round: round, question: text,
+                                line: excerpt == nil ? (line ?? findingLine) : nil, excerpt: excerpt)
+        onAskSession()
     }
 
     private func findingComposer(_ key: QuestLineKey) -> some View {
@@ -1114,20 +1205,38 @@ struct QuestScreenView: View {
 
     /// "Discuss this point": a question to the review session about this
     /// round. Asked before answering, it is a hint and halves the points.
+    /// After, the usual questions are one click each, ⌘E explains the round,
+    /// and a selection of lines goes with whatever is asked.
     private func discussBox(_ round: PlayableRound) -> some View {
         let beforeAnswer = round.question != nil && progress.answers[round.id] == nil
+        let excerpt = selectedExcerpt(in: round)
         return QuestCard(padding: 12) {
-            HStack {
+            HStack(spacing: DefaultTheme.space(8)) {
                 LucideIcon(.messageSquare, size: 13)
                     .foregroundStyle(DefaultTheme.accentInk)
-                Text(beforeAnswer ? "Ask the session for a hint" : "Discuss this point with the session")
+                Text(beforeAnswer ? "Ask the session for a hint"
+                     : excerpt.map { "Ask the session about \($0.label)" } ?? "Ask the session about this round")
                     .themeFont(size: 12, weight: .semibold)
                     .foregroundStyle(DefaultTheme.primaryText)
+                    .lineLimit(1)
                 Spacer()
                 if beforeAnswer {
                     Text("a hint halves the round's points")
                         .themeFont(size: 11)
                         .foregroundStyle(DefaultTheme.mutedText)
+                } else if excerpt == nil {
+                    AccentButton("Explain this round", systemImage: "sparkles") {
+                        ask(round, AskPreset.round(hasQuestion: round.question != nil)[0].prompt, excerpt: nil)
+                    }
+                    .keyboardShortcut("e", modifiers: .command)
+                    .help("Ask the review session to explain this round (⌘E)")
+                }
+            }
+            if !beforeAnswer {
+                AskPresetChips(presets: excerpt == nil
+                               ? Array(AskPreset.round(hasQuestion: round.question != nil).dropFirst())
+                               : AskPreset.lines) { preset in
+                    ask(round, preset.prompt, excerpt: excerpt)
                 }
             }
             HStack(alignment: .bottom, spacing: DefaultTheme.space(8)) {
@@ -1139,14 +1248,18 @@ struct QuestScreenView: View {
                     .padding(DefaultTheme.space(8))
                     .background(DefaultTheme.contentBackground, in: RoundedRectangle(cornerRadius: DefaultTheme.radius(6)))
                     .overlay(RoundedRectangle(cornerRadius: DefaultTheme.radius(6)).strokeBorder(DefaultTheme.line2, lineWidth: 1))
-                AccentButton("Send", systemImage: "arrow.right") {
-                    model.discussQuestPoint(key, level: level.index, round: round, question: discussion,
-                                            line: line ?? findingLine)
-                    discussion = ""
-                    onAskSession()
-                }
+                    .onSubmit {
+                        guard !discussion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+                        sendDiscussion(round, excerpt: excerpt)
+                    }
+                AccentButton("Send", systemImage: "arrow.right") { sendDiscussion(round, excerpt: excerpt) }
             }
         }
+    }
+
+    private func sendDiscussion(_ round: PlayableRound, excerpt: QuestExcerpt?) {
+        ask(round, discussion, excerpt: excerpt)
+        discussion = ""
     }
 
     // MARK: The boss
@@ -1426,6 +1539,7 @@ struct QuestScreenView: View {
                     }
                 }
             }
+            roundsRecap
             QuestEyebrow(text: "Comments to publish")
             if comments.isEmpty {
                 Text("No comment: the review goes with its summary only.")
@@ -1472,6 +1586,60 @@ struct QuestScreenView: View {
                 if progress.finishedAt == nil { progress.finishedAt = Date() }
             }
         }
+    }
+
+    /// Every round and how it went: one click has it explained (the drawer
+    /// opens on the answer), another goes back to it.
+    private var roundsRecap: some View {
+        let screens = QuestScreen.screens(for: quest)
+        return QuestCard {
+            HStack {
+                QuestEyebrow(text: "Rounds")
+                Spacer()
+                Text("Pick one to have it explained, or to replay its screen.")
+                    .themeFont(size: 11)
+                    .foregroundStyle(DefaultTheme.mutedText)
+            }
+            ForEach(Array(quest.rounds.enumerated()), id: \.offset) { index, round in
+                roundRecapRow(round, number: index + 1, screen: screens.firstIndex(of: .round(index)))
+            }
+        }
+    }
+
+    private func roundRecapRow(_ round: PlayableRound, number: Int, screen: Int?) -> some View {
+        let (label, color) = roundOutcome(round)
+        let explainable = canExplain(round)
+        return HStack(spacing: DefaultTheme.space(10)) {
+            Text("\(number)")
+                .themeFont(size: 11, weight: .bold, design: .monospaced)
+                .foregroundStyle(DefaultTheme.accentInk)
+                .frame(width: DefaultTheme.size(18), alignment: .trailing)
+            Text(round.title)
+                .themeFont(size: 12.5)
+                .foregroundStyle(DefaultTheme.primaryText)
+                .lineLimit(1)
+            StatusTag(label, color: color)
+            Spacer(minLength: 8)
+            GhostButton("Explain", systemImage: "sparkles") {
+                ask(round, AskPreset.round(hasQuestion: round.question != nil)[0].prompt, excerpt: nil)
+            }
+            .disabled(!explainable)
+            .opacity(explainable ? 1 : 0.4)
+            .help(explainable ? "Ask the review session to explain this round"
+                              : "Answer the round first: explaining it would give the answer away")
+            if let screen {
+                GhostButton("Replay", systemImage: "arrow.uturn.left") { go(screen) }
+                    .help("Go back to this round")
+            }
+        }
+    }
+
+    private func roundOutcome(_ round: PlayableRound) -> (String, Color) {
+        if progress.voided.contains(round.id) { return ("Void", DefaultTheme.badgeColor(for: .needsInput)) }
+        guard round.question != nil else { return ("Read", DefaultTheme.secondaryText) }
+        guard let answer = progress.answers[round.id] else { return ("Not answered", DefaultTheme.mutedText) }
+        if answer.skipped { return ("Skipped", DefaultTheme.secondaryText) }
+        return answer.correct ? ("Right", DefaultTheme.groupHeader) : ("Wrong", DefaultTheme.danger)
     }
 
     private func debriefComment(_ comment: QuestDebriefComment) -> some View {
@@ -1538,7 +1706,7 @@ struct QuestCodeCardView: View {
     @Environment(\.colorScheme) private var colorScheme
     @State private var highlights = DiffHighlights.none
 
-    enum Mark { case selected, right, wrong, finding }
+    enum Mark { case selected, right, wrong, finding, excerpt }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -1627,6 +1795,7 @@ struct QuestCodeCardView: View {
         case .right: DefaultTheme.groupHeader
         case .wrong: DefaultTheme.danger
         case .finding: DefaultTheme.badgeColor(for: .needsInput)
+        case .excerpt: DefaultTheme.accent.opacity(0.7)
         case nil: nil
         }
         let background: Color = switch line.kind {
