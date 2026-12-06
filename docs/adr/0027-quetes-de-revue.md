@@ -14,7 +14,7 @@ La revue d'une PR est une tâche de vigilance : chercher des défauts rares dans
 
 **Rien ne part sur GitHub sans le relecteur.** Les commentaires du débrief deviennent des brouillons de revue (`ReviewDraft`, ceux de l'onglet PRs), et « Publier » envoie une seule revue avec le verdict du relecteur, par `GitHubService.submitReview`. La session n'a aucun outil pour publier.
 
-**Les points récompensent les défauts trouvés.** Pondérés par la sévérité que la partie déclare, multipliés par une confiance juste, jamais par le volume de commentaires ni la vitesse ; pas de série quotidienne. Ils s'ajoutent à une saison mensuelle. Progression, réponses et points sont gardés dans un fichier JSON du dossier de support (`review-quests.json`, jetable : le perdre coûte des parties, jamais une revue publiée), liés au SHA de tête de la PR.
+**Les points récompensent les défauts trouvés.** Pondérés par la sévérité que la partie déclare, multipliés par une confiance juste, jamais par le volume de commentaires ni la vitesse ; pas de série quotidienne. Ils s'ajoutent à une saison mensuelle. « Stats over time », sur la carte de la saison, lit les mêmes enregistrements sans rien garder de plus : le taux de réussite (manches justes sur manches jouées ; un passage compte comme une erreur, une manche annulée par la session ne compte pas) par semaine ou par mois et revue par revue, la justesse quand « Sure », l'écart avec la période précédente. Progression, réponses et points sont gardés dans un fichier JSON du dossier de support (`review-quests.json`, jetable : le perdre coûte des parties, jamais une revue publiée), liés au SHA de tête de la PR.
 
 ## Conséquences
 
