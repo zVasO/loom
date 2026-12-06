@@ -62,6 +62,48 @@ public struct QuestCodeCard: Equatable, Codable, Sendable, Identifiable {
     public var keys: Set<QuestLineKey> { Set(lines.compactMap { $0.key(file: file) }) }
     public var additions: Int { lines.filter { $0.kind == .addition }.count }
     public var deletions: Int { lines.filter { $0.kind == .deletion }.count }
+
+    /// The card side by side, aligned like the PR diff: a run of deletions
+    /// pairs with the run of additions that follows it, row by row (the
+    /// longer run overflows one-sided); a context line sits on both sides.
+    public var splitRows: [QuestSplitRow] {
+        var rows: [QuestSplitRow] = []
+        var deletions: [QuestCodeLine] = []
+        var additions: [QuestCodeLine] = []
+
+        func flush() {
+            for index in 0..<max(deletions.count, additions.count) {
+                rows.append(QuestSplitRow(left: index < deletions.count ? deletions[index] : nil,
+                                          right: index < additions.count ? additions[index] : nil))
+            }
+            deletions = []
+            additions = []
+        }
+
+        for line in lines {
+            switch line.kind {
+            case .deletion: deletions.append(line)
+            case .addition: additions.append(line)
+            case .context:
+                flush()
+                rows.append(QuestSplitRow(left: line, right: line))
+            }
+        }
+        flush()
+        return rows
+    }
+}
+
+/// One row of a card shown side by side: the old line on the left, the new
+/// one on the right; nil where a side has nothing to pair.
+public struct QuestSplitRow: Equatable, Sendable {
+    public var left: QuestCodeLine?
+    public var right: QuestCodeLine?
+
+    public init(left: QuestCodeLine?, right: QuestCodeLine?) {
+        self.left = left
+        self.right = right
+    }
 }
 
 public struct QuestChoice: Equatable, Codable, Sendable, Identifiable {

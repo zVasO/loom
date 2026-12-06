@@ -37,7 +37,7 @@ struct SessionGitTab: View {
     /// rows, then their syntax colours.
     @State private var rows: DiffPipeline.Rows?
     @State private var colours = DiffHighlights.none
-    @State private var unified = UserDefaults.standard.bool(forKey: "loom.diff.unified")
+    @AppStorage(DiffLayout.unifiedKey) private var unified = false
     @Environment(\.colorScheme) private var colorScheme
     /// The list of files and commits folded away: the diff takes the tab.
     @AppStorage("loom.git.listHidden") private var listHidden = false
@@ -159,7 +159,6 @@ struct SessionGitTab: View {
                 HoverIconButton(systemImage: unified ? "rectangle.split.2x1" : "list.bullet.rectangle",
                                 help: unified ? "Split view (old | new)" : "Unified view (full-width lines)") {
                     unified.toggle()
-                    UserDefaults.standard.set(unified, forKey: "loom.diff.unified")
                 }
                 HoverIconButton(systemImage: "arrow.clockwise", help: "Read the repository again") {
                     Task { await reload() }

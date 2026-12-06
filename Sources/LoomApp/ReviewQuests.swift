@@ -281,7 +281,7 @@ extension AppModel {
     /// then the reviewer's own question, to the review session. Asked before
     /// the answer, it is a hint — and costs half the round's points.
     func discussQuestPoint(_ key: String, level: Int, round: PlayableRound, question: String,
-                           line: QuestLineKey?) {
+                           line: QuestLineKey?, excerpt: QuestExcerpt? = nil) {
         guard let record = quests[key], let quest = record.levels.first(where: { $0.index == level }) else { return }
         let answer = quest.progress.answers[round.id]
         let hint = round.question != nil && answer == nil
@@ -289,7 +289,7 @@ extension AppModel {
             updateQuestProgress(key, level: level) { $0.hinted.insert(round.id) }
         }
         let message = Self.discussionMessage(quest: quest.quest, round: round, answer: answer, hint: hint,
-                                             line: line, question: question)
+                                             line: line, excerpt: excerpt, question: question)
         let projectID = ProjectID(record.projectID)
         guard let pr = knownPullRequest(record.number, in: projectID) else {
             // No row at hand: the session, if it runs, still gets it.
@@ -345,7 +345,8 @@ extension AppModel {
     }
 
     static func discussionMessage(quest: PlayableQuest, round: PlayableRound, answer: QuestAnswerRecord?,
-                                  hint: Bool, line: QuestLineKey?, question: String) -> String {
+                                  hint: Bool, line: QuestLineKey?, excerpt: QuestExcerpt? = nil,
+                                  question: String) -> String {
         let shown = round.cards.map { card -> String in
             let numbers = card.lines.compactMap { $0.new ?? $0.old }
             guard let low = numbers.min(), let high = numbers.max() else { return card.file }
@@ -362,7 +363,12 @@ extension AppModel {
         var lines = ["[Review Quest · PR #\(quest.pr.map(String.init) ?? "?") · round \"\(round.title)\" · "
                      + shown.joined(separator: ", ") + " · \(state)]"]
         if let prompt = round.question?.prompt { lines.append("Question: \(prompt)") }
-        if let line { lines.append("The line I mean: \(line)") }
+        if let excerpt {
+            lines.append("The lines I mean (\(excerpt.label)):")
+            lines.append("```diff\n\(excerpt.code)\n```")
+        } else if let line {
+            lines.append("The line I mean: \(line)")
+        }
         lines.append(hint ? "I ask for a hint: help me without giving the answer."
                           : "Explain or discuss, from the code at the head commit.")
         lines.append("Do not post anything on GitHub.")

@@ -454,16 +454,23 @@ struct SplitDiffView: View {
                     .onEnded { _ in barOffsetAtDragStart = barOffset })
                 if composer == .none {
                     HStack(spacing: DefaultTheme.space(8)) {
-                        if onAddToSession != nil {
-                            AccentButton("Add to claude session", systemImage: "sparkles") {
-                                onAddToSession?(snippet)
-                                clearSelection()
-                            }
-                        } else if onExplain != nil {
-                            AccentButton("Explain these lines") {
+                        // Explain stays the first action even while the
+                        // drawer shows the session: that is when its answer
+                        // is in view. ⌘E, without leaving the keyboard.
+                        if onExplain != nil {
+                            AccentButton("Explain these lines", systemImage: "sparkles") {
                                 onExplain?(snippet)
                                 clearSelection()
                             }
+                            .keyboardShortcut("e", modifiers: .command)
+                            .help("Ask claude to explain the selection (⌘E)")
+                        }
+                        if onAddToSession != nil {
+                            GhostButton("Add to session", systemImage: "text.insert") {
+                                onAddToSession?(snippet)
+                                clearSelection()
+                            }
+                            .help("Type the lines into the session's input, to add your own question")
                         }
                         if onAsk != nil {
                             GhostButton("Ask claude…", systemImage: "bubble.left") {
@@ -491,6 +498,14 @@ struct SplitDiffView: View {
                         GhostButton("Copy", systemImage: "doc.on.doc") {
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(snippet.code, forType: .string)
+                            clearSelection()
+                        }
+                    }
+                    // The usual questions, one click each: no typing to
+                    // ask why, what breaks, or how to test.
+                    if onAsk != nil {
+                        AskPresetChips(presets: AskPreset.lines) { preset in
+                            onAsk?(snippet, preset.prompt)
                             clearSelection()
                         }
                     }
