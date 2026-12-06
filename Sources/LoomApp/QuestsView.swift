@@ -253,6 +253,7 @@ struct QuestBoard: View {
     @State private var reference = ""
     @State private var referenceProblem: String?
     @State private var referenceBusy = false
+    @State private var statsShown = false
 
     private var records: [QuestRecord] {
         model.quests.values.sorted { $0.updatedAt > $1.updatedAt }
@@ -286,6 +287,7 @@ struct QuestBoard: View {
             .frame(maxWidth: DefaultTheme.size(920), alignment: .leading)
             .frame(maxWidth: .infinity)
         }
+        .sheet(isPresented: $statsShown) { QuestStatsSheet(model: model) { statsShown = false } }
     }
 
     /// The way into a quest: a PR's URL (or `owner/repo#12`) prepares its
@@ -364,7 +366,12 @@ struct QuestBoard: View {
         let calibration = season.sureTotal == 0 ? "—"
             : "\(Int((Double(season.sureRight) / Double(season.sureTotal) * 100).rounded())) %"
         return QuestCard {
-            QuestEyebrow(text: "This month")
+            HStack {
+                QuestEyebrow(text: "This month")
+                Spacer()
+                GhostButton("Stats over time", systemImage: "chart.line.uptrend.xyaxis") { statsShown = true }
+                    .help("Success rate by week or month, and review by review")
+            }
             HStack(spacing: DefaultTheme.space(32)) {
                 QuestStat(value: "\(season.points)", caption: "points", color: DefaultTheme.accentInk)
                 QuestStat(value: "\(season.defects)", caption: "defects found")
