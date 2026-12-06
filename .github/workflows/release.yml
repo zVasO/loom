@@ -1,0 +1,129 @@
+# Builds the DMG users double-click to install Loom.
+#
+# A v* tag (git tag v0.2.0 && git push origin v0.2.0): signed with the
+# Developer ID, notarised, stapled, published as a GitHub release.
+# A pull request touching the release pipeline: signed ad hoc, launched once
+# to prove the packaged app finds its resources, kept as a run artifact.
+#
+# Secrets (Settings → Secrets and variables → Actions), see scripts/release-wizard.sh:
+#   MACOS_CERT_P12          the "Developer ID Application" certificate + key, .p12, base64
+#   MACOS_CERT_PASSWORD     the .p12's password
+#   APPLE_API_KEY           App Store Connect API key (.p8 file contents)
+#   APPLE_API_KEY_ID        its Key ID
+#   APPLE_API_ISSUER_ID     its Issuer ID
+# Variable: LOOM_BUNDLE_ID (e.g. com.example.loom).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths:
+      - scripts/build-release.sh
+      - scripts/release/**
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  dmg:
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      SIGNED: ${{ startsWith(github.ref, 'refs/tags/v') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # the commit count is the build number
+
+      - name: Toolchain (the newest Xcode on the runner)
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -v beta | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Developer ID certificate into a temporary keychain
+        if: env.SIGNED == 'true'
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+        run: |
+          for s in MACOS_CERT_P12 MACOS_CERT_PASSWORD APPLE_API_KEY; do
+            [ -n "${!s}" ] || { echo "::error::secret $s is missing"; exit 1; }
+          done
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          kc_pass="$(uuidgen)"
+          echo "$MACOS_CERT_P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$kc_pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$kc_pass" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_CERT_PASSWORD" \
+            -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$kc_pass" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          rm "$RUNNER_TEMP/cert.p12"
+          identity="$(security find-identity -v -p codesigning "$keychain" | grep -o '"Developer ID Application: .*"' | head -1 | tr -d '"')"
+          [ -n "$identity" ] || { echo "::error::no Developer ID Application identity in the .p12"; exit 1; }
+          echo "LOOM_SIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+          printf '%s' "$APPLE_API_KEY" > "$RUNNER_TEMP/notary_key.p8"
+          echo "APPLE_API_KEY_PATH=$RUNNER_TEMP/notary_key.p8" >> "$GITHUB_ENV"
+
+      - name: Build, sign, notarise
+        id: build
+        env:
+          LOOM_BUNDLE_ID: ${{ vars.LOOM_BUNDLE_ID || 'dev.loom.app.ci' }}
+          LOOM_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+        run: |
+          if [ "$SIGNED" = true ] && [ -z "${{ vars.LOOM_BUNDLE_ID }}" ]; then
+            echo "::error::set the repository variable LOOM_BUNDLE_ID"; exit 1
+          fi
+          ./scripts/build-release.sh
+
+      # The resource bundles are found from the packaged app, not from the
+      # build folder: hide it, launch, and the app must still be running.
+      - name: Smoke test — the packaged app launches
+        run: |
+          mv .build/xcode .build/xcode-hidden
+          export LOOM_SUPPORT_DIR="$RUNNER_TEMP/loom-support"
+          dist/Loom.app/Contents/MacOS/Loom > "$RUNNER_TEMP/loom.log" 2>&1 &
+          pid=$!
+          sleep 20
+          if kill -0 "$pid" 2>/dev/null; then
+            echo "Loom still running after 20 s"
+            kill "$pid"
+          else
+            echo "::error::Loom exited at launch"
+            cat "$RUNNER_TEMP/loom.log"
+            ls -t ~/Library/Logs/DiagnosticReports/ 2>/dev/null | head -1 | xargs -I{} head -60 ~/Library/Logs/DiagnosticReports/{} || true
+            exit 1
+          fi
+          mv .build/xcode-hidden .build/xcode
+
+      - name: Keep the DMG
+        uses: actions/upload-artifact@v4
+        with:
+          name: Loom-${{ steps.build.outputs.version }}
+          path: ${{ steps.build.outputs.dmg }}
+          retention-days: 14
+
+      - name: GitHub release
+        if: env.SIGNED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "${{ steps.build.outputs.dmg }}" \
+            --title "Loom ${{ steps.build.outputs.version }}" --generate-notes --verify-tag
+
+      - name: Clean up the keychain
+        if: always() && env.SIGNED == 'true'
+        run: |
+          security delete-keychain "$RUNNER_TEMP/release.keychain-db" || true
+          rm -f "$RUNNER_TEMP/notary_key.p8"

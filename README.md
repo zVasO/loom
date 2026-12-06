@@ -29,7 +29,9 @@ Affichage sous les thèmes : `LOOM_AUTOTEST=themes` promène l'app sous chaque t
 leurs couleurs — et enregistre une image par écran (`Tests/ThemeTour/README.md`) ; en CI,
 le job « theme tour » (lancé à la main, entrée `themes`) rend les images en artefact.
 
-Release signée/notariée : `./scripts/release-wizard.sh` (guide interactif, 8 étapes).
+Release signée/notariée : `./scripts/release-wizard.sh` (guide interactif, 6 étapes) la première fois ;
+ensuite `./scripts/build-release.sh` en local, ou un tag `v*` poussé, et le workflow
+`Release` publie le DMG (double-clic, glisser dans Applications) en release GitHub.
 
 ## Ce que la v1 sait faire
 
