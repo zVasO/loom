@@ -52,6 +52,8 @@ extension AppModel {
     func openInQuests(_ pr: GitHubService.PullRequest, in projectID: ProjectID) {
         loadQuestsIfNeeded()
         if let record = quest(for: pr.number, in: projectID) {
+            // Asked for again: an archived quest comes back in play.
+            restoreQuest(record.id)
             openQuest = record.levels.isEmpty ? nil : record.id
             if record.state == .failed || record.state == .stale { prepareQuest(pr, in: projectID) }
         } else {

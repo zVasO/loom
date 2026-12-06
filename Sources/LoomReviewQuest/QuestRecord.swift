@@ -57,6 +57,11 @@ public struct QuestRecord: Codable, Equatable, Sendable, Identifiable {
     public var levels: [QuestLevel]
     public var createdAt: Date
     public var updatedAt: Date
+    /// When the reviewer closed the quest: it leaves the board's list, its
+    /// points stay in the season. nil while it is in play.
+    public var archivedAt: Date?
+
+    public var isArchived: Bool { archivedAt != nil }
 
     public init(projectID: UUID, number: Int, title: String, repo: String, url: String, baseBranch: String,
                 headSHA: String = "", diff: String = "", sessionID: UUID? = nil, state: State = .preparing,

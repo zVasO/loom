@@ -86,7 +86,9 @@ enum Fixture {
          "show": [{"file": "Sources/Cart/Discount.swift"}], "criteria": ["C1"],
          "question": {"type": "output", "prompt": "With a cap of 30, what does `apply(45)` return?",
                       "options": [{"id": "a", "text": "30"}, {"id": "b", "text": "45"}], "answer": "a",
-                      "explanation": "See [line 6](#Sources/Cart/Discount.swift:6).", "severity": "info"},
+                      "explanation": "See [line 6](#Sources/Cart/Discount.swift:6).", "severity": "info",
+                      "hints": ["Look at what `apply` compares.", "`min` keeps the smaller of two values.",
+                                "[Line 6](#Sources/Cart/Discount.swift:6) returns `min(value, cap)`."]},
          "capsule": "retour-immediat"},
         {"id": "wiring", "title": "The wiring", "hook": "Where is the rule called?",
          "show": [{"file": "Sources/Cart/Cart.swift"}],
@@ -270,6 +272,33 @@ struct QuestValidatorTests {
         #expect(quest.rounds.last?.question == nil)
     }
 
+    @Test("hints: up to three, vaguest first, carried to the playable question; none is a warning")
+    func hints() throws {
+        let quest = try #require(Fixture.validate().1)
+        #expect(quest.rounds[0].question?.hints?.count == 3)
+        #expect(quest.rounds[0].question?.hints?.first == "Look at what `apply` compares.")
+        #expect(quest.rounds[1].question?.hints == nil)
+        #expect(Fixture.validate().0.warnings.contains { $0.contains("(wiring)") && $0.contains("no hints") })
+
+        let (tooMany, _) = Fixture.validate { quest in
+            Fixture.round(&quest, 0) { round in
+                var question = round["question"] as! [String: Any]
+                question["hints"] = ["a", "b", "c", "d"]
+                round["question"] = question
+            }
+        }
+        #expect(tooMany.errors.contains { $0.contains("4 hints") })
+
+        let (blank, _) = Fixture.validate { quest in
+            Fixture.round(&quest, 0) { round in
+                var question = round["question"] as! [String: Any]
+                question["hints"] = ["a", " "]
+                round["question"] = question
+            }
+        }
+        #expect(blank.errors.contains { $0.contains("hint 2") })
+    }
+
     @Test("a JSON of the wrong shape is reported, not thrown")
     func wrongShape() {
         let (report, quest, _) = QuestValidator.validate(json: Data(#"{"meta": {}, "mission": {}}"#.utf8),
@@ -298,6 +327,7 @@ struct QuestValidatorTests {
         #expect(text.contains(ReviewQuestCommand.diffRelativePath))
         #expect(text.contains("9d1334a"))
         #expect(text.contains("loom_quest_submit"))
+        #expect(text.contains("\"hints\""))
         #expect(text.contains("Cap 'it'"))
         #expect(ReviewQuestCommand.invocation(number: 12) == "/review-quest 12")
     }

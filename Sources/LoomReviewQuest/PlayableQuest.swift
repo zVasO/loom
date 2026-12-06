@@ -123,6 +123,9 @@ public struct PlayableQuestion: Equatable, Codable, Sendable {
     public var explanation: String
     public var severity: QuestSeverity
     public var nature: QuestNature
+    /// The quest's hints, vaguest first (at most `QuestScoring.maxHints`);
+    /// nil or empty when the quest wrote none — the session is asked then.
+    public var hints: [String]? = nil
 }
 
 public struct QuestCapsule: Equatable, Codable, Sendable {

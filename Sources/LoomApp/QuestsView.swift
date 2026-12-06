@@ -253,10 +253,17 @@ struct QuestBoard: View {
     @State private var reference = ""
     @State private var referenceProblem: String?
     @State private var referenceBusy = false
+    @State private var showArchived = false
     @State private var statsShown = false
 
+    /// The quests in play; closed ones are listed apart, folded.
     private var records: [QuestRecord] {
-        model.quests.values.sorted { $0.updatedAt > $1.updatedAt }
+        model.quests.values.filter { !$0.isArchived }.sorted { $0.updatedAt > $1.updatedAt }
+    }
+
+    private var archived: [QuestRecord] {
+        model.quests.values.filter(\.isArchived)
+            .sorted { ($0.archivedAt ?? $0.updatedAt) > ($1.archivedAt ?? $1.updatedAt) }
     }
 
     var body: some View {
@@ -281,6 +288,9 @@ struct QuestBoard: View {
                             QuestRow(model: model, record: record, onOpenSession: onOpenSession)
                         }
                     }
+                }
+                if !archived.isEmpty {
+                    archivedSection
                 }
             }
             .padding(DefaultTheme.space(24))
@@ -344,6 +354,29 @@ struct QuestBoard: View {
             referenceBusy = false
             referenceProblem = problem
             if problem == nil { reference = "" }
+        }
+    }
+
+    /// Closed quests, folded under the list: restore one to play it again.
+    private var archivedSection: some View {
+        VStack(alignment: .leading, spacing: DefaultTheme.space(8)) {
+            Button {
+                showArchived.toggle()
+            } label: {
+                HStack(spacing: DefaultTheme.space(6)) {
+                    LucideIcon(showArchived ? .chevronDown : .chevronRight, size: 12)
+                    QuestEyebrow(text: "Archived · \(archived.count)")
+                }
+                .foregroundStyle(DefaultTheme.mutedText)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if showArchived {
+                ForEach(archived) { record in
+                    QuestRow(model: model, record: record, onOpenSession: onOpenSession)
+                        .opacity(0.75)
+                }
+            }
         }
     }
 
@@ -460,6 +493,12 @@ struct QuestRow: View {
                     Button("Open on GitHub") { NSWorkspace.shared.open(url) }
                 }
             }
+            Divider()
+            if record.isArchived {
+                Button("Restore quest") { model.restoreQuest(record.id) }
+            } else {
+                Button("Archive quest") { model.archiveQuest(record.id) }
+            }
         }
     }
 
@@ -479,6 +518,15 @@ struct QuestRow: View {
 
     @ViewBuilder
     private var actions: some View {
+        if record.isArchived {
+            HoverIconButton(systemImage: "tray.and.arrow.up", help: "Restore: back in the quests in play") {
+                model.restoreQuest(record.id)
+            }
+        } else if record.state != .preparing {
+            HoverIconButton(systemImage: "archivebox", help: "Archive: hide it from the quests in play") {
+                model.archiveQuest(record.id)
+            }
+        }
         if let id = record.sessionID {
             HoverIconButton(systemImage: "arrow.up.forward.square", help: "Open the review session") {
                 onOpenSession(SessionID(id))
@@ -1077,14 +1125,13 @@ struct QuestScreenView: View {
                 QuestEyebrow(text: "Question")
                 Spacer()
                 StatusTag(QuestStyle.label(question.severity), color: QuestStyle.color(question.severity))
-                Text("\(QuestScoring.base(question.severity)) pts")
-                    .themeFont(size: 11, design: .monospaced)
-                    .foregroundStyle(DefaultTheme.mutedText)
+                stakeLabel(question, hints: answer?.hints ?? progress.hintCount(round.id))
             }
             Text(LocalizedStringKey(question.prompt))
                 .themeFont(size: 14, weight: .semibold)
                 .foregroundStyle(DefaultTheme.primaryText)
             options(question, answer: answer)
+            hintsBlock(round, question, answered: answer != nil)
             if let answer {
                 outcome(round, question, answer: answer, voided: voided)
             } else {
@@ -1100,6 +1147,77 @@ struct QuestScreenView: View {
                         Text("Hint asked: half the points.")
                             .themeFont(size: 11)
                             .foregroundStyle(DefaultTheme.badgeColor(for: .needsInput))
+                    }
+                }
+            }
+        }
+    }
+
+    /// The round's stake: its base points, struck through and lowered once
+    /// hints were revealed.
+    @ViewBuilder
+    private func stakeLabel(_ question: PlayableQuestion, hints: Int) -> some View {
+        let base = QuestScoring.base(question.severity)
+        if hints == 0 {
+            Text("\(base) pts")
+                .themeFont(size: 11, design: .monospaced)
+                .foregroundStyle(DefaultTheme.mutedText)
+        } else {
+            HStack(spacing: DefaultTheme.space(4)) {
+                Text("\(base)")
+                    .themeFont(size: 11, design: .monospaced)
+                    .strikethrough()
+                    .foregroundStyle(DefaultTheme.mutedText)
+                Text("\(QuestScoring.stake(question.severity, hints: hints)) pts")
+                    .themeFont(size: 11, weight: .semibold, design: .monospaced)
+                    .foregroundStyle(DefaultTheme.badgeColor(for: .needsInput))
+            }
+            .help("\(hints) hint(s) revealed")
+        }
+    }
+
+    /// Up to three hints, each more precise and costlier than the last. The
+    /// quest's own show here; without them, the session gives them in the drawer.
+    @ViewBuilder
+    private func hintsBlock(_ round: PlayableRound, _ question: PlayableQuestion, answered: Bool) -> some View {
+        let written = question.hints ?? []
+        let available = written.isEmpty ? QuestScoring.maxHints : min(written.count, QuestScoring.maxHints)
+        let revealed = min(progress.hintCount(round.id), available)
+        if !(answered && revealed == 0) {
+            VStack(alignment: .leading, spacing: DefaultTheme.space(6)) {
+                ForEach(0..<revealed, id: \.self) { index in
+                    HStack(alignment: .firstTextBaseline, spacing: DefaultTheme.space(8)) {
+                        LucideIcon(.lightbulb, size: 12)
+                            .foregroundStyle(DefaultTheme.badgeColor(for: .needsInput))
+                        Text("Hint \(index + 1)")
+                            .themeFont(size: 11, weight: .semibold, design: .monospaced)
+                            .foregroundStyle(DefaultTheme.badgeColor(for: .needsInput))
+                        if index < written.count {
+                            MarkdownBlockView(written[index], size: 12.5)
+                        } else {
+                            Text("Asked of the session: its answer is in the drawer.")
+                                .themeFont(size: 12)
+                                .foregroundStyle(DefaultTheme.secondaryText)
+                        }
+                    }
+                }
+                if !answered {
+                    HStack(spacing: DefaultTheme.space(8)) {
+                        if revealed < available {
+                            GhostButton(revealed == 0 ? "Get a hint" : "A more precise hint",
+                                        systemImage: "lightbulb") {
+                                let number = model.revealQuestHint(key, level: level.index, round: round)
+                                if number != nil && written.isEmpty { onAskSession() }
+                            }
+                            Text("\(revealed + 1) of \(available) · the round then pays "
+                                 + "\(QuestScoring.stake(question.severity, hints: revealed + 1)) pts")
+                                .themeFont(size: 11)
+                                .foregroundStyle(DefaultTheme.mutedText)
+                        } else {
+                            Text("No hint left for this round.")
+                                .themeFont(size: 11)
+                                .foregroundStyle(DefaultTheme.mutedText)
+                        }
                     }
                 }
             }
@@ -1150,12 +1268,13 @@ struct QuestScreenView: View {
 
     private func submit(_ round: PlayableRound, _ question: PlayableQuestion, skipped: Bool) {
         let hinted = progress.hinted.contains(round.id)
+        let hints = progress.hintCount(round.id)
         let correct = !skipped && QuestScoring.isCorrect(question, choice: choice, line: line)
         let points = QuestScoring.points(severity: question.severity, correct: correct, skipped: skipped,
-                                         confidence: skipped ? nil : confidence, hinted: hinted)
+                                         confidence: skipped ? nil : confidence, hinted: hinted, hints: hints)
         let record = QuestAnswerRecord(choice: skipped ? nil : choice, line: skipped ? nil : line,
                                        confidence: skipped ? nil : confidence, correct: correct,
-                                       skipped: skipped, hinted: hinted, points: points)
+                                       skipped: skipped, hinted: hinted, hints: hints, points: points)
         update { $0.answers[round.id] = record }
     }
 

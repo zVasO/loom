@@ -35,17 +35,20 @@ public struct QuestAnswerRecord: Codable, Equatable, Sendable {
     public var skipped: Bool
     /// A hint was asked of the session before answering: half the points.
     public var hinted: Bool
+    /// Hints revealed before answering (0 to 3); nil in records older than hints.
+    public var hints: Int?
     public var points: Int
     public var answeredAt: Date
 
     public init(choice: String?, line: QuestLineKey?, confidence: QuestConfidence?, correct: Bool,
-                skipped: Bool, hinted: Bool, points: Int, answeredAt: Date = Date()) {
+                skipped: Bool, hinted: Bool, hints: Int = 0, points: Int, answeredAt: Date = Date()) {
         self.choice = choice
         self.line = line
         self.confidence = confidence
         self.correct = correct
         self.skipped = skipped
         self.hinted = hinted
+        self.hints = hints
         self.points = points
         self.answeredAt = answeredAt
     }
@@ -121,6 +124,9 @@ public struct QuestProgress: Codable, Equatable, Sendable {
     public var answers: [String: QuestAnswerRecord] = [:]
     /// Rounds a hint was asked for, before their answer.
     public var hinted: Set<String> = []
+    /// How many of its hints each round revealed, by round id. Optional so
+    /// records written before hints still decode.
+    public var revealedHints: [String: Int]?
     /// Rounds the session conceded were wrong: they count for nothing.
     public var voided: Set<String> = []
     /// Why the session voided a round, in its words.
@@ -137,6 +143,21 @@ public struct QuestProgress: Codable, Equatable, Sendable {
     public var finishedAt: Date?
 
     public init() {}
+
+    /// The hints a round revealed so far.
+    public func hintCount(_ roundID: String) -> Int { revealedHints?[roundID] ?? 0 }
+
+    /// Reveals the round's next hint, up to `QuestScoring.maxHints`; returns
+    /// its number (from 1), or nil when none is left.
+    @discardableResult
+    public mutating func revealHint(_ roundID: String, available: Int = QuestScoring.maxHints) -> Int? {
+        let next = hintCount(roundID) + 1
+        guard next <= min(available, QuestScoring.maxHints) else { return nil }
+        var revealed = revealedHints ?? [:]
+        revealed[roundID] = next
+        revealedHints = revealed
+        return next
+    }
 }
 
 // MARK: - Points
@@ -162,13 +183,36 @@ public enum QuestScoring {
     /// Tries to find the boss's line.
     public static let bossTries = 2
 
-    /// The points of one answer. A skip is worth nothing; a hint halves the gain.
+    /// Hints a round can reveal.
+    public static let maxHints = 3
+
+    /// The share of a round's gain kept after `hints` hints: each one is more
+    /// precise than the last, and costs more (−20 %, −50 %, −80 %).
+    public static func hintFactor(_ hints: Int) -> Double {
+        switch hints {
+        case ..<1: 1
+        case 1: 0.8
+        case 2: 0.5
+        default: 0.2
+        }
+    }
+
+    /// What a right answer is still worth after `hints` hints, before the
+    /// confidence bonus: what the round shows as its stake.
+    public static func stake(_ severity: QuestSeverity, hints: Int) -> Int {
+        Int((Double(base(severity)) * hintFactor(hints)).rounded())
+    }
+
+    /// The points of one answer. A skip is worth nothing; every hint revealed
+    /// cuts the gain (`hintFactor`), asking the session halves it. A wrong
+    /// answer costs the same, hints or not.
     public static func points(severity: QuestSeverity, correct: Bool, skipped: Bool,
-                              confidence: QuestConfidence?, hinted: Bool) -> Int {
+                              confidence: QuestConfidence?, hinted: Bool, hints: Int = 0) -> Int {
         if skipped { return 0 }
         guard correct else { return confidence == .sure ? wrongWhenSure : 0 }
         var gain = Double(base(severity))
         if confidence == .sure { gain *= 1.5 }
+        gain *= hintFactor(hints)
         if hinted { gain /= 2 }
         return Int(gain.rounded())
     }
