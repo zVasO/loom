@@ -49,11 +49,14 @@ log() { printf '\n▸ %s\n' "$1"; }
 
 # ── Build ──────────────────────────────────────────────────────────────────
 log "Release build ($ARCHS)"
+# Skip validation: xcodebuild otherwise asks, in Xcode, to trust each package
+# plug-in (SwiftTerm's build-info one) and refuses to build headless.
 for scheme in LoomApp loom loom-hook; do
   xcodebuild build -quiet \
     -scheme "$scheme" -configuration Release \
     -destination 'generic/platform=macOS' \
     -derivedDataPath "$DERIVED" \
+    -skipPackagePluginValidation -skipMacroValidation \
     ARCHS="$ARCHS" ONLY_ACTIVE_ARCH=NO
 done
 
