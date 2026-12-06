@@ -16,6 +16,39 @@ struct QuestScoringTests {
         #expect(QuestScoring.points(severity: .bloquant, correct: true, skipped: true, confidence: .sure, hinted: false) == 0)
     }
 
+    @Test("each hint cuts the gain more: −20 %, −50 %, −80 %; a wrong answer costs the same")
+    func hintPoints() {
+        #expect(QuestScoring.points(severity: .bloquant, correct: true, skipped: false, confidence: .bet, hinted: false, hints: 1) == 64)
+        #expect(QuestScoring.points(severity: .bloquant, correct: true, skipped: false, confidence: .bet, hinted: false, hints: 2) == 40)
+        #expect(QuestScoring.points(severity: .bloquant, correct: true, skipped: false, confidence: .bet, hinted: false, hints: 3) == 16)
+        #expect(QuestScoring.points(severity: .bloquant, correct: true, skipped: false, confidence: .sure, hinted: true, hints: 2) == 30)
+        #expect(QuestScoring.points(severity: .mineur, correct: false, skipped: false, confidence: .sure, hinted: false, hints: 3) == -10)
+        #expect(QuestScoring.stake(.important, hints: 0) == 40)
+        #expect(QuestScoring.stake(.important, hints: 3) == 8)
+    }
+
+    @Test("a round reveals at most three hints, and no more than the quest wrote")
+    func revealHints() throws {
+        var progress = QuestProgress()
+        #expect(progress.hintCount("rule") == 0)
+        #expect(progress.revealHint("rule") == 1)
+        #expect(progress.revealHint("rule") == 2)
+        #expect(progress.revealHint("rule") == 3)
+        #expect(progress.revealHint("rule") == nil)
+        #expect(progress.hintCount("rule") == 3)
+        #expect(progress.revealHint("wiring", available: 1) == 1)
+        #expect(progress.revealHint("wiring", available: 1) == nil)
+    }
+
+    @Test("records written before hints and archiving still decode")
+    func oldRecordsDecode() throws {
+        let data = try JSONEncoder().encode(QuestProgress())
+        var object = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        object.removeValue(forKey: "revealedHints")
+        let old = try JSONDecoder().decode(QuestProgress.self, from: JSONSerialization.data(withJSONObject: object))
+        #expect(old.hintCount("rule") == 0)
+    }
+
     func playable() throws -> PlayableQuest {
         try #require(Fixture.validate().1)
     }

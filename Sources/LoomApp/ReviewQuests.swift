@@ -47,6 +47,23 @@ extension AppModel {
         saveQuests()
     }
 
+    // MARK: - Archiving
+
+    /// Closes a quest: it leaves the board's list (its points stay in the
+    /// season); `restoreQuest` brings it back. Preparing it again does too.
+    func archiveQuest(_ key: String) {
+        guard quests[key] != nil else { return }
+        quests[key]?.archivedAt = Date()
+        if openQuest == key { openQuest = nil }
+        saveQuests()
+    }
+
+    func restoreQuest(_ key: String) {
+        guard quests[key]?.archivedAt != nil else { return }
+        quests[key]?.archivedAt = nil
+        saveQuests()
+    }
+
     /// A record whose PR moved past the head its quest was written on.
     func markStaleQuests() {
         var changed = false
@@ -282,6 +299,49 @@ extension AppModel {
             return
         }
         Task { _ = await sendToPRReviewSession(message, pr: pr, in: projectID) }
+    }
+
+    // MARK: - Hints
+
+    /// Reveals the round's next hint (at most three, each more precise and
+    /// costlier). The quest's own hints show at once; a quest written
+    /// without them asks the review session for hint N instead. Returns the
+    /// hint's number, or nil when none is left or the round is answered.
+    @discardableResult
+    func revealQuestHint(_ key: String, level: Int, round: PlayableRound) -> Int? {
+        guard let record = quests[key], let current = record.levels.first(where: { $0.index == level }),
+              let question = round.question, current.progress.answers[round.id] == nil else { return nil }
+        let written = question.hints ?? []
+        var number: Int?
+        updateQuestProgress(key, level: level) { progress in
+            number = progress.revealHint(round.id, available: written.isEmpty ? QuestScoring.maxHints : written.count)
+        }
+        guard let number else { return nil }
+        if written.isEmpty {
+            let message = Self.hintMessage(quest: current.quest, round: round, number: number)
+            let projectID = ProjectID(record.projectID)
+            if let pr = knownPullRequest(record.number, in: projectID) {
+                Task { _ = await sendToPRReviewSession(message, pr: pr, in: projectID) }
+            } else if let id = record.sessionID {
+                Task { _ = await submitWhenReady(message, to: SessionID(id)) }
+            }
+        }
+        return number
+    }
+
+    static func hintMessage(quest: PlayableQuest, round: PlayableRound, number: Int) -> String {
+        let precision = switch number {
+        case 1: "vague: point at the area to look at, nothing more"
+        case 2: "closer: name the mechanism or the lines that matter"
+        default: "precise: all but give the answer, without stating it"
+        }
+        var lines = ["[Review Quest · PR #\(quest.pr.map(String.init) ?? "?") · round \"\(round.title)\" · "
+                     + "hint \(number) of \(QuestScoring.maxHints) · before my answer]"]
+        if let prompt = round.question?.prompt { lines.append("Question: \(prompt)") }
+        lines.append("Give me hint \(number) of \(QuestScoring.maxHints), \(precision). "
+                     + "In two or three sentences, and never the answer itself.")
+        lines.append("Do not post anything on GitHub.")
+        return lines.joined(separator: "\n")
     }
 
     static func discussionMessage(quest: PlayableQuest, round: PlayableRound, answer: QuestAnswerRecord?,

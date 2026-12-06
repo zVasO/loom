@@ -11,7 +11,7 @@ public struct LucideIcon: View {
         case externalLink, undo, download, settings, eye, copy, compass, dollarSign
         case play, square, messageSquare, panelRight, pin, circleCheck, circleX
         case arrowRight, arrowLeft, menu, listFilter, moon, sun, database, circleUser
-        case shield, inbox
+        case shield, inbox, lightbulb, archive, archiveRestore
 
         /// The Lucide glyph standing for an SF Symbol the app used, if any.
         public init?(systemName: String) {
@@ -65,6 +65,9 @@ public struct LucideIcon: View {
             case "person.crop.circle": self = .circleUser
             case "lock.shield", "shield": self = .shield
             case "tray": self = .inbox
+            case "lightbulb": self = .lightbulb
+            case "archivebox": self = .archive
+            case "tray.and.arrow.up": self = .archiveRestore
             default: return nil
             }
         }
@@ -280,6 +283,14 @@ public struct LucideShape: Shape {
         case .inbox:
             [.d("M22 12h-6l-2 3h-4l-2-3H2"),
              .d("M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z")]
+        case .lightbulb:
+            [.d("M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"),
+             .d("M9 18h6"), .d("M10 22h4")]
+        case .archive:
+            [.rect(2, 3, 20, 5, 1), .d("M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"), .d("M10 12h4")]
+        case .archiveRestore:
+            [.rect(2, 3, 20, 5, 1), .d("M4 8v11a2 2 0 0 0 2 2h2"), .d("M20 8v11a2 2 0 0 1-2 2h-2"),
+             .d("m9 15 3-3 3 3"), .d("M12 12v9")]
         }
     }
 }

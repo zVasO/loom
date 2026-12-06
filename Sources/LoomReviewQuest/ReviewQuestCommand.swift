@@ -58,7 +58,7 @@ public enum ReviewQuestCommand {
          "prediction": {"question", "options": [{"id","text"}] (3 or 4 real zones of the PR), "hot": [ids holding a real hot spot], "reveal"},
          "extracts": [{"id", "file", "from", "to", "note"}]  (unchanged code Loom reads itself at the head),
          "rounds": [{"id", "title", "hook", "intro", "show": [{"file", "hunk", "range": [a, b]} | {"extract": id}], "criteria": ["C1"],
-                     "question": {"type": "qcm|output|truefalse|criterion|line", "prompt", "options": [{"id","text"}], "answer", "explanation", "severity": "bloquant|important|mineur|question|info", "nature": "fait|risque|gout"},
+                     "question": {"type": "qcm|output|truefalse|criterion|line", "prompt", "options": [{"id","text"}], "answer", "explanation", "severity": "bloquant|important|mineur|question|info", "nature": "fait|risque|gout", "hints": ["vague", "closer", "precise"]},
                      "capsule": null}],
          "boss": {"title", "hook", "intro", "show", "find": {"prompt", "answer": {"file", "lines": [n], "side": "R"}}, "severity", "nature", "fix_prompt", "analysis", "fix"},
          "quick": [{"file", "reason"}],
@@ -70,13 +70,14 @@ public enum ReviewQuestCommand {
         - Answers: `qcm`/`output` an option id; `truefalse` true or false; `criterion` a criterion id or "none"; `line` {"file", "lines", "side"} with every equivalent line, and the line must be shown in the round.
         - Links in any text: `[text](#path/to/file:42)`, `#path:L31` for a deleted line, or `https://…`. Markdown: paragraphs, lists, **bold**, *italic*, `code`, fenced blocks.
         - Every changed line appears in a round, the boss or the quick read. Hot spots are spread, not all at the end; the one most interesting to find becomes the boss, ideally beyond the diff (a twin path, a broken caller).
+        - `hints`: three per question, from the vaguest to the most precise. The first points at the area to look at, the second names the mechanism or the lines that matter, the third all but gives the answer without stating it. Each one revealed costs the reviewer part of the round's points, so every hint must bring something the previous did not. 400 characters each.
         - Hooks open a question without answering it. Wrong options are plausible for a quick reader. Explanations say why, the concrete consequence, the fix. Comments are factual and courteous, without game words.
         - Text bounds: titles 120 characters, explanations 2000. At most 12 rounds and 100 lines per round. Round ids are unique.
 
         ## 3. Hand it to Loom
         Call `loom_quest_submit` with `{"quest": <the JSON object>}`. Loom checks it against the diff and answers with its errors and warnings: fix every error and submit again, without changing what was right. Read the warnings: a changed line shown in no round is usually an omission.
 
-        Once accepted, stay available: the reviewer will write to you from a round. Their message starts with `[Review Quest …]` and names the round, the code shown and the state of their answer. Before they answer, give a hint that points without revealing. After, explain with the lines. If you find your expected answer was wrong, say so plainly and call `loom_quest_note` with `{"voidRound": "<round id>", "reason": "…"}`. To add a comment to their debrief, `loom_quest_note` with `{"comment": {"file", "line", "side", "kind", "body"}}`. Never post on GitHub: the reviewer publishes from the debrief.
+        Once accepted, stay available: the reviewer will write to you from a round. Their message starts with `[Review Quest …]` and names the round, the code shown and the state of their answer. Before they answer, give a hint that points without revealing; when the message asks for hint N of 3, match that precision (1 vague, 3 nearly the answer). After, explain with the lines. If you find your expected answer was wrong, say so plainly and call `loom_quest_note` with `{"voidRound": "<round id>", "reason": "…"}`. To add a comment to their debrief, `loom_quest_note` with `{"comment": {"file", "line", "side", "kind", "body"}}`. Never post on GitHub: the reviewer publishes from the debrief.
 
         Report in one or two sentences, without revealing the answers: the number of rounds and the estimated time.
         """

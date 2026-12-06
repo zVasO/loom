@@ -38,6 +38,7 @@ public enum QuestValidator {
     public static let warnLinesPerRound = 80
     public static let maxTitleLength = 120
     public static let maxTextLength = 2000
+    public static let maxHintLength = 400
     /// Changed lines past which a quest should come in levels.
     public static let levelThreshold = 400
 
@@ -607,8 +608,22 @@ struct Checker {
             }
             if severity?.isDefect == true { analysis.formUnion(lines) }
         }
+        let givenHints = q.hints ?? []
+        if givenHints.count > QuestScoring.maxHints {
+            error("\(place): \(givenHints.count) hints (\(QuestScoring.maxHints) at most)")
+        } else if givenHints.isEmpty {
+            warn("\(place): no hints — the reviewer's hint button will ask the session instead")
+        }
+        var hints: [String] = []
+        for (index, hint) in givenHints.prefix(QuestScoring.maxHints).enumerated() {
+            let field = "hint \(index + 1)"
+            need(hint, field, place)
+            bound(hint, field, QuestValidator.maxHintLength, place)
+            hints.append(checkLinks(hint, "\(place) \(field)"))
+        }
         return PlayableQuestion(type: type, prompt: checkLinks(q.prompt, place), options: options, answer: answer,
                                 lines: lines, explanation: checkLinks(q.explanation, place + " explanation"),
-                                severity: severity ?? .info, nature: nature ?? .fait)
+                                severity: severity ?? .info, nature: nature ?? .fait,
+                                hints: hints.isEmpty ? nil : hints)
     }
 }

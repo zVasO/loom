@@ -213,6 +213,9 @@ public struct Quest: Codable, Equatable, Sendable {
         public var explanation: QuestText?
         public var severity: String?
         public var nature: String?
+        /// Up to three hints, from the vaguest to the most precise: each one
+        /// the reviewer reveals costs part of the round's points.
+        public var hints: [QuestText]?
     }
 
     public struct Round: Codable, Equatable, Sendable {
