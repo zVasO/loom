@@ -147,9 +147,9 @@ struct PRWorkspaceView: View, Equatable {
     /// so the diff and the verdict bar read one value.
     @State private var draft: ReviewDraft?
     @State private var checksExpanded = false
-    /// Diff layout, persisted: split (aligned old/new) or unified (one line
-    /// per change, both gutters).
-    @State private var unifiedDiff = UserDefaults.standard.bool(forKey: "loom.diff.unified")
+    /// Diff layout, persisted and shared with the Quests and the Git tab:
+    /// split (aligned old/new) or unified (one line per change, both gutters).
+    @AppStorage(DiffLayout.unifiedKey) private var unifiedDiff = false
 
     /// Seeded from what the model already holds for the PR: a revisit
     /// paints its rows, coloured, with their threads under their lines, the
@@ -487,13 +487,7 @@ struct PRWorkspaceView: View, Equatable {
                     Spacer()
                     // Split keeps old/new aligned; unified gives every line the
                     // full width. Long lines wrap either way.
-                    HoverIconButton(systemImage: unifiedDiff
-                                        ? "rectangle.split.2x1" : "list.bullet.rectangle",
-                                    help: unifiedDiff ? "Split view (old | new)"
-                                                      : "Unified view (full-width lines)") {
-                        unifiedDiff.toggle()
-                        UserDefaults.standard.set(unifiedDiff, forKey: "loom.diff.unified")
-                    }
+                    DiffLayoutToggle(unified: $unifiedDiff)
                 }
                 .padding(.horizontal, DefaultTheme.space(14)).padding(.vertical, DefaultTheme.space(6))
             }
