@@ -506,6 +506,8 @@ struct QuestPlayView: View {
 
     @State private var levelIndex: Int?
     @State private var drawerOpen = false
+    /// The diff layout, shared with the Review tab's diff.
+    @AppStorage(DiffLayout.unifiedKey) private var unifiedDiff = false
 
     private var record: QuestRecord? { model.quests[key] }
 
@@ -564,6 +566,9 @@ struct QuestPlayView: View {
                 StatusTag("Outdated", color: DefaultTheme.badgeColor(for: .needsInput))
             }
             Spacer(minLength: 12)
+            if screens[index].showsCode {
+                DiffLayoutToggle(unified: $unifiedDiff)
+            }
             QuestProgressDots(screens: screens, index: index, reached: level.progress.reached) { target in
                 model.updateQuestProgress(key, level: level.index) { $0.screen = target }
             }
@@ -675,6 +680,7 @@ struct QuestScreenView: View {
     @State private var summary = ""
     @State private var publishing = false
     @State private var publishProblem: String?
+    @AppStorage(DiffLayout.unifiedKey) private var unifiedDiff = false
 
     private var quest: PlayableQuest { level.quest }
     private var progress: QuestProgress { level.progress }
@@ -690,7 +696,10 @@ struct QuestScreenView: View {
                     content
                 }
                 .padding(DefaultTheme.space(24))
-                .frame(maxWidth: DefaultTheme.size(860), alignment: .leading)
+                // Side by side, each half needs room of its own: the code
+                // screens widen; the others keep a reading width.
+                .frame(maxWidth: DefaultTheme.size(screen.showsCode && !unifiedDiff ? 1180 : 860),
+                       alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             Divider().overlay(DefaultTheme.cardBorder)
@@ -1705,6 +1714,9 @@ struct QuestCodeCardView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var highlights = DiffHighlights.none
+    /// Unified (one column, both gutters) or split (old | new), the choice
+    /// the Review tab's diff uses too.
+    @AppStorage(DiffLayout.unifiedKey) private var unified = false
 
     enum Mark { case selected, right, wrong, finding, excerpt }
 
@@ -1732,8 +1744,14 @@ struct QuestCodeCardView: View {
             .background(DefaultTheme.surfaceRaised)
             Divider().overlay(DefaultTheme.line)
             if card.cutBefore { cut }
-            ForEach(Array(card.lines.enumerated()), id: \.offset) { _, line in
-                row(line)
+            if unified {
+                ForEach(Array(card.lines.enumerated()), id: \.offset) { _, line in
+                    row(line)
+                }
+            } else {
+                ForEach(Array(card.splitRows.enumerated()), id: \.offset) { _, pair in
+                    splitRow(pair)
+                }
             }
             if card.cutAfter { cut }
         }
@@ -1787,10 +1805,8 @@ struct QuestCodeCardView: View {
             .background(DefaultTheme.wash)
     }
 
-    private func row(_ line: QuestCodeLine) -> some View {
-        let key = line.key(file: card.file)
-        let mark = key.flatMap { marks[$0] }
-        let tint: Color? = switch mark {
+    private func tint(_ key: QuestLineKey?) -> Color? {
+        switch key.flatMap({ marks[$0] }) {
         case .selected: DefaultTheme.accent
         case .right: DefaultTheme.groupHeader
         case .wrong: DefaultTheme.danger
@@ -1798,14 +1814,82 @@ struct QuestCodeCardView: View {
         case .excerpt: DefaultTheme.accent.opacity(0.7)
         case nil: nil
         }
-        let background: Color = switch line.kind {
+    }
+
+    private static func background(_ kind: QuestCodeLine.Kind) -> Color {
+        switch kind {
         case .addition: DefaultTheme.groupHeader.opacity(0.12)
         case .deletion: DefaultTheme.danger.opacity(0.12)
         case .context: .clear
         }
+    }
+
+    private func sign(_ line: QuestCodeLine) -> some View {
+        Text(line.kind == .addition ? "+" : line.kind == .deletion ? "−" : " ")
+            .themeFont(size: 11, design: .monospaced)
+            .foregroundStyle(line.kind == .addition ? DefaultTheme.groupHeader
+                             : line.kind == .deletion ? DefaultTheme.danger : DefaultTheme.mutedText)
+    }
+
+    private func code(_ line: QuestCodeLine) -> some View {
+        Text(coloured(line) ?? AttributedString(line.text))
+            .themeFont(size: 11, design: .monospaced)
+            .foregroundStyle(DefaultTheme.primaryText)
+            .opacity(line.kind == .context ? 0.75 : 1)
+            .lineLimit(nil)
+            .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    /// Side by side: the old line left, the new one right, the same
+    /// heights (a wrapped line on one side grows its pair). A context line
+    /// sits on both sides and names one key, so a click on either half
+    /// picks it and a mark tints both.
+    private func splitRow(_ pair: QuestSplitRow) -> some View {
+        HStack(alignment: .top, spacing: 0) {
+            half(pair.left, isOld: true)
+            Rectangle()
+                .fill(DefaultTheme.line)
+                .frame(width: 1)
+            half(pair.right, isOld: false)
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder
+    private func half(_ line: QuestCodeLine?, isOld: Bool) -> some View {
+        if let line {
+            let key = line.key(file: card.file)
+            let markTint = tint(key)
+            HStack(alignment: .top, spacing: DefaultTheme.space(8)) {
+                Rectangle()
+                    .fill(markTint ?? .clear)
+                    .frame(width: DefaultTheme.space(3))
+                Text((isOld ? line.old : line.new).map(String.init) ?? "")
+                    .themeFont(size: 10, design: .monospaced)
+                    .foregroundStyle(DefaultTheme.mutedText)
+                    .frame(width: DefaultTheme.size(30), alignment: .trailing)
+                sign(line)
+                code(line)
+            }
+            .padding(.vertical, DefaultTheme.space(1.5))
+            .padding(.trailing, DefaultTheme.space(8))
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(markTint.map { $0.opacity(0.18) } ?? Self.background(line.kind))
+            .contentShape(Rectangle())
+            .onTapGesture { if let key { onLine(key) } }
+        } else {
+            // Nothing to pair on this side: a dimmed void, like the PR diff.
+            DefaultTheme.surface.opacity(0.4)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+
+    private func row(_ line: QuestCodeLine) -> some View {
+        let key = line.key(file: card.file)
+        let markTint = tint(key)
         return HStack(alignment: .top, spacing: DefaultTheme.space(8)) {
             Rectangle()
-                .fill(tint ?? .clear)
+                .fill(markTint ?? .clear)
                 .frame(width: DefaultTheme.space(3))
             Text(line.old.map(String.init) ?? "")
                 .themeFont(size: 10, design: .monospaced)
@@ -1815,20 +1899,12 @@ struct QuestCodeCardView: View {
                 .themeFont(size: 10, design: .monospaced)
                 .foregroundStyle(DefaultTheme.mutedText)
                 .frame(width: DefaultTheme.size(30), alignment: .trailing)
-            Text(line.kind == .addition ? "+" : line.kind == .deletion ? "−" : " ")
-                .themeFont(size: 11, design: .monospaced)
-                .foregroundStyle(line.kind == .addition ? DefaultTheme.groupHeader
-                                 : line.kind == .deletion ? DefaultTheme.danger : DefaultTheme.mutedText)
-            Text(coloured(line) ?? AttributedString(line.text))
-                .themeFont(size: 11, design: .monospaced)
-                .foregroundStyle(DefaultTheme.primaryText)
-                .opacity(line.kind == .context ? 0.75 : 1)
-                .lineLimit(nil)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            sign(line)
+            code(line)
         }
         .padding(.vertical, DefaultTheme.space(1.5))
         .padding(.trailing, DefaultTheme.space(8))
-        .background(tint.map { $0.opacity(0.18) } ?? background)
+        .background(markTint.map { $0.opacity(0.18) } ?? Self.background(line.kind))
         .contentShape(Rectangle())
         .onTapGesture { if let key { onLine(key) } }
     }
