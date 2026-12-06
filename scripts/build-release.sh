@@ -64,9 +64,14 @@ done
 log "Assembling $APP ($VERSION, build $BUILD_NUMBER)"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$PRODUCTS/LoomApp" "$APP/Contents/MacOS/Loom"
+# The app's executable keeps its product name: `Loom` would be the same file
+# as the `loom` CLI on a case-insensitive disk (the default on macOS), and the
+# CLI, copied second, would replace the app. The CLI and the hook stay beside
+# it, where AppModel.companionBinaryURL looks for them.
+cp "$PRODUCTS/LoomApp" "$APP/Contents/MacOS/LoomApp"
 cp "$PRODUCTS/loom" "$APP/Contents/MacOS/loom"
 cp "$PRODUCTS/loom-hook" "$APP/Contents/MacOS/loom-hook"
+[[ $(ls "$APP/Contents/MacOS" | wc -l) -eq 3 ]] || { echo "error: Contents/MacOS should hold 3 binaries" >&2; exit 1; }
 cp Assets/loom.icns "$APP/Contents/Resources/loom.icns"
 # Every resource bundle: ours (logo, workflow editor) and the dependencies'
 # (Highlightr's highlight.js and themes, GRDB's privacy manifest…).
@@ -87,7 +92,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-  <key>CFBundleExecutable</key><string>Loom</string>
+  <key>CFBundleExecutable</key><string>LoomApp</string>
   <key>CFBundleIconFile</key><string>loom</string>
   <key>CFBundleIdentifier</key><string>${LOOM_BUNDLE_ID}</string>
   <key>CFBundleName</key><string>Loom</string>

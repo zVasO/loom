@@ -93,7 +93,7 @@ jobs:
         run: |
           mv .build/xcode .build/xcode-hidden
           export LOOM_SUPPORT_DIR="$RUNNER_TEMP/loom-support"
-          dist/Loom.app/Contents/MacOS/Loom > "$RUNNER_TEMP/loom.log" 2>&1 &
+          dist/Loom.app/Contents/MacOS/LoomApp > "$RUNNER_TEMP/loom.log" 2>&1 &
           pid=$!
           sleep 20
           if kill -0 "$pid" 2>/dev/null; then
