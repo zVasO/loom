@@ -184,7 +184,7 @@ finish() {
 # Replace the example below. Set TOTAL_STAGES to match the stages you write.
 # ──────────────────────────────────────────────────────────────────────────
 
-TOTAL_STAGES=8
+TOTAL_STAGES=6
 
 banner "Release Loom — signature, notarisation, DMG"
 
@@ -205,6 +205,9 @@ pause
 stage "Certificat « Developer ID Application »"
 say "Xcode → Réglages → Accounts → ton équipe → Manage Certificates…"
 step "Clique + → « Developer ID Application » (s'il n'existe pas déjà)."
+note "Ce n'est pas le certificat « Apple Distribution » de l'App Store : celui-là"
+note "ne signe pas une app distribuée hors Store. Seul le titulaire du compte"
+note "(Account Holder) peut créer un Developer ID."
 pause "Fait ? Entrée pour vérifier."
 say "Identités de signature présentes :"
 security find-identity -v -p codesigning | grep "Developer ID Application" || warn "aucune trouvée — le certificat n'est pas installé"
@@ -218,47 +221,7 @@ say "L'identifiant unique de l'app (reverse-DNS), ex. com.tondomaine.loom."
 ask LOOM_BUNDLE_ID "Bundle ID :"
 write_env LOOM_BUNDLE_ID "$LOOM_BUNDLE_ID"
 
-# ── Stage 4 : build release et assemblage du .app ─────────────────────────
-stage "Build release et assemblage de Loom.app"
-say "Compilation SPM en release puis assemblage du bundle…"
-swift build -c release
-APP=dist/Loom.app
-rm -rf "$APP"; mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp .build/release/LoomApp "$APP/Contents/MacOS/Loom"
-cp .build/release/loom-hook "$APP/Contents/MacOS/loom-hook"
-cp .build/release/loom "$APP/Contents/MacOS/loom"
-cp Assets/loom.icns "$APP/Contents/Resources/loom.icns"
-VERSION=$(git describe --tags --always 2>/dev/null || echo "0.1.0")
-cat > "$APP/Contents/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>CFBundleExecutable</key><string>Loom</string>
-  <key>CFBundleIconFile</key><string>loom</string>
-  <key>CFBundleIdentifier</key><string>${LOOM_BUNDLE_ID}</string>
-  <key>CFBundleName</key><string>Loom</string>
-  <key>CFBundleShortVersionString</key><string>${VERSION}</string>
-  <key>CFBundlePackageType</key><string>APPL</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
-  <key>NSHighResolutionCapable</key><true/>
-  <key>NSAppTransportSecurity</key><dict>
-    <key>NSAllowsArbitraryLoadsInWebContent</key><true/>
-  </dict>
-</dict></plist>
-PLIST
-say "✓ $APP assemblé (version ${VERSION})"
-say "  ATS : les vues web chargent http (le serveur de dev de l'agent, 127.0.0.1 compris — ADR-0014) ; URLSession reste en HTTPS."
-pause
-
-# ── Stage 5 : signature Hardened Runtime ──────────────────────────────────
-stage "Signature (Hardened Runtime, ADR-0004)"
-codesign --force --options runtime --sign "$LOOM_SIGN_IDENTITY" "$APP/Contents/MacOS/loom-hook"
-codesign --force --options runtime --sign "$LOOM_SIGN_IDENTITY" "$APP/Contents/MacOS/loom"
-codesign --force --options runtime --sign "$LOOM_SIGN_IDENTITY" "$APP"
-codesign --verify --deep --strict "$APP" && say "✓ signature vérifiée"
-pause
-
-# ── Stage 6 : identifiants de notarisation ────────────────────────────────
+# ── Stage 4 : identifiants de notarisation ────────────────────────────────
 stage "Identifiants notarytool (mot de passe d'app)"
 say "La notarisation utilise ton Apple ID + un mot de passe d'application."
 open_url "https://account.apple.com/account/manage"
@@ -270,22 +233,47 @@ xcrun notarytool store-credentials loom-notary \
   --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD"
 write_env APPLE_TEAM_ID "$APPLE_TEAM_ID"
 say "✓ profil « loom-notary » enregistré dans le trousseau (le mot de passe n'est PAS écrit en clair)"
-
-# ── Stage 7 : notarisation et staple ──────────────────────────────────────
-stage "Notarisation Apple (quelques minutes)"
-ditto -c -k --keepParent "$APP" dist/Loom.zip
-xcrun notarytool submit dist/Loom.zip --keychain-profile loom-notary --wait
-xcrun stapler staple "$APP"
-spctl --assess --type execute "$APP" && say "✓ Gatekeeper accepte l'app"
 pause
 
-# ── Stage 8 : DMG ─────────────────────────────────────────────────────────
-stage "Image disque de distribution"
-rm -f dist/Loom.dmg
-hdiutil create -volname "Loom" -srcfolder "$APP" -ov -format UDZO dist/Loom.dmg
-say "✓ dist/Loom.dmg prêt à distribuer"
+# ── Stage 5 : build, signature, notarisation, DMG ─────────────────────────
+stage "Build, signature, notarisation et DMG (scripts/build-release.sh)"
+say "Build universel via xcodebuild, Loom.app avec ses ressources, signature"
+say "Hardened Runtime, DMG avec raccourci Applications, notarisation, staple."
+note "Compte une dizaine de minutes, dont quelques-unes d'attente chez Apple."
+LOOM_BUNDLE_ID="$LOOM_BUNDLE_ID" LOOM_SIGN_IDENTITY="$LOOM_SIGN_IDENTITY" \
+  LOOM_NOTARY_PROFILE=loom-notary ./scripts/build-release.sh
+say "✓ le DMG est dans dist/ : double-clic, glisser Loom dans Applications."
 note "Sparkle (mises à jour auto) : étape ultérieure — génération de clés EdDSA"
 note "et appcast auto-hébergé, à câbler quand un canal de distribution existera."
+pause
+
+# ── Stage 6 : secrets GitHub pour la CI (optionnel) ───────────────────────
+stage "Secrets GitHub — release automatique sur tag (optionnel)"
+say "Le workflow .github/workflows/release.yml refait l'étape 5 à chaque tag v*"
+say "et publie le DMG en release GitHub. Il lui faut 5 secrets et 1 variable."
+if confirm "Configurer la CI maintenant ?"; then
+  say "1) Le certificat Developer ID au format .p12 :"
+  step "Trousseaux d'accès → Mes certificats → « $LOOM_SIGN_IDENTITY »"
+  step "Clic droit → Exporter… → format .p12 → choisis un mot de passe."
+  ask P12_PATH "Chemin du .p12 exporté :"
+  ask_secret P12_PASSWORD "Mot de passe du .p12 (caché) :"
+  set_secret MACOS_CERT_P12 "$(base64 < "${P12_PATH/#\~/$HOME}")"
+  set_secret MACOS_CERT_PASSWORD "$P12_PASSWORD"
+  say "2) Une clé API App Store Connect pour notarytool (pas de 2FA en CI) :"
+  open_url "https://appstoreconnect.apple.com/access/integrations/api"
+  step "Équipe → + → nom « loom-notary », accès « Developer » → Générer."
+  step "Télécharge le .p8 (une seule fois possible), note Key ID et Issuer ID."
+  ask P8_PATH "Chemin du .p8 :"
+  ask APPLE_API_KEY_ID "Key ID :"
+  ask APPLE_API_ISSUER_ID "Issuer ID :"
+  set_secret APPLE_API_KEY "$(cat "${P8_PATH/#\~/$HOME}")"
+  set_secret APPLE_API_KEY_ID "$APPLE_API_KEY_ID"
+  set_secret APPLE_API_ISSUER_ID "$APPLE_API_ISSUER_ID"
+  set_var LOOM_BUNDLE_ID "$LOOM_BUNDLE_ID"
+  say "✓ Prochaine release : git tag v0.1.0 && git push origin v0.1.0"
+else
+  note "Plus tard : relance le wizard, ou crée-les à la main (liste en tête de release.yml)."
+fi
 pause
 
 finish
