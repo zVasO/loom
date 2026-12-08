@@ -128,7 +128,7 @@ Release signée/notariée : `./scripts/release-wizard.sh` (guide interactif, 8 �
   et conservés. Lancés à la main, depuis l'onglet d'une PR ou par une review
   planifiée. La bibliothèque démarre vide : un gabarit n'y entre que lorsqu'on le
   lance. Le rapport, animé, porte un thème
-  de Loom (thème HomeServe prêt dans `docs/themes/`). Un run peut avoir un
+  de Loom (thème d’exemple Acme prêt dans `docs/themes/`). Un run peut avoir un
   **orchestrateur** (ADR-0018) : une session visible, sous Sessions › Workflows, qui
   reçoit chaque résultat, questionne une étape (même headless, en reprenant sa
   conversation), la relance avec des consignes, la saute ou arrête le run, dans un

@@ -35,8 +35,8 @@ function fakeLoom({ jiraAuth, issues, manyBoards = false }) {
 
   const loc = (projectKey, projectName) => ({ projectKey, projectName, displayName: projectName + " (" + projectKey + ")" });
   const boards = [
-    { id: 7, name: "HomeServe – Web", type: "scrum", location: loc("HS", "HomeServe") },
-    { id: 8, name: "HomeServe Mobile", type: "kanban", location: loc("HSM", "HomeServe Mobile") },
+    { id: 7, name: "Bluebird – Web", type: "scrum", location: loc("BB", "Bluebird") },
+    { id: 8, name: "Bluebird Mobile", type: "kanban", location: loc("BBM", "Bluebird Mobile") },
     { id: 9, name: "Acme Platform", type: "scrum", location: loc("ACME", "Acme") },
     { id: 10, name: "Internal Tools", type: "kanban", location: loc("INT", "Internal") },
   ];
@@ -44,7 +44,7 @@ function fakeLoom({ jiraAuth, issues, manyBoards = false }) {
   const hidden = { id: 5000, name: "Zeta Secret Ops", type: "kanban", location: loc("ZSO", "Zeta") };
   const filler = (id) => ({ id, name: "Filler " + id, type: "scrum", location: loc("F" + id, "Filler") });
   const kanbanIssues = {
-    8: [{ key: "HSM-1", fields: { summary: "Push notifications", status: { id: "1", name: "To Do" }, issuetype: { name: "Story" } } }],
+    8: [{ key: "BBM-1", fields: { summary: "Push notifications", status: { id: "1", name: "To Do" }, issuetype: { name: "Story" } } }],
     5000: [{ key: "ZSO-9", fields: { summary: "Rotate keys", status: { id: "3", name: "In Progress" }, issuetype: { name: "Task" } } }],
   };
   const configuration = {
@@ -339,19 +339,19 @@ test("Jira Board: typing a name filters the boards; Enter opens one and remember
   t.after(() => browser.close());
   const { page, errors } = await openExtension(browser, { connected: true });
   await page.locator("#board .column").first().waitFor();
-  assert.equal(await page.inputValue("#board-search"), "HomeServe – Web", "at rest, the field names the current board");
+  assert.equal(await page.inputValue("#board-search"), "Bluebird – Web", "at rest, the field names the current board");
 
   // Focus lists every board, even though the field still shows the current one.
   await page.click("#board-search");
-  assert.deepEqual(await listedBoards(page), ["Acme Platform", "HomeServe – Web", "HomeServe Mobile", "Internal Tools"]);
+  assert.deepEqual(await listedBoards(page), ["Acme Platform", "Bluebird – Web", "Bluebird Mobile", "Internal Tools"]);
 
-  await page.fill("#board-search", "homeserve");
-  assert.deepEqual(await listedBoards(page), ["HomeServe – Web", "HomeServe Mobile"]);
-  assert.equal(await page.locator("#board-results .board-option").first().locator(".board-meta").textContent(), "HS · scrum");
+  await page.fill("#board-search", "bluebird");
+  assert.deepEqual(await listedBoards(page), ["Bluebird – Web", "Bluebird Mobile"]);
+  assert.equal(await page.locator("#board-results .board-option").first().locator(".board-meta").textContent(), "BB · scrum");
 
   // Case, accents and word order do not matter; every word must match.
-  await page.fill("#board-search", "HÔME web");
-  assert.deepEqual(await listedBoards(page), ["HomeServe – Web"]);
+  await page.fill("#board-search", "BLÜEBIRD web");
+  assert.deepEqual(await listedBoards(page), ["Bluebird – Web"]);
   await page.fill("#board-search", "int");
   assert.deepEqual(await listedBoards(page), ["Internal Tools"], "the project key counts (INT)");
   await page.fill("#board-search", "zzz");
@@ -360,15 +360,15 @@ test("Jira Board: typing a name filters the boards; Enter opens one and remember
   // Escape closes and puts the current board's name back.
   await page.press("#board-search", "Escape");
   assert.equal(await page.isVisible("#board-results"), false);
-  assert.equal(await page.inputValue("#board-search"), "HomeServe – Web");
+  assert.equal(await page.inputValue("#board-search"), "Bluebird – Web");
 
   // ↓ then Enter picks the second match, loads it and remembers it.
   await page.click("#board-search");
-  await page.fill("#board-search", "homeserve");
+  await page.fill("#board-search", "bluebird");
   await page.press("#board-search", "ArrowDown");
   await page.press("#board-search", "Enter");
-  await page.locator(".card[data-key='HSM-1']").waitFor();
-  assert.equal(await page.inputValue("#board-search"), "HomeServe Mobile");
+  await page.locator(".card[data-key='BBM-1']").waitFor();
+  assert.equal(await page.inputValue("#board-search"), "Bluebird Mobile");
   assert.equal(await page.evaluate(() => window.__fake.storage.get("board")), 8);
 
   // A click works too.

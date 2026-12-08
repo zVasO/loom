@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 
 /// Settings › Theme, for documents (ADR-0017): a theme's look in a
 /// workflow's report — fonts, radius, logo, extra CSS — with the report
-/// previewed in it. And a theme file to import (docs/themes/homeserve.json).
+/// previewed in it. And a theme file to import (docs/themes/acme.json).
 struct ThemeDocumentSettings: View {
     @State private var familyName = ""
     @State private var draft = ThemeDocumentStyle()
@@ -32,7 +32,7 @@ struct ThemeDocumentSettings: View {
                 Text(message).themeFont(size: 11).foregroundStyle(DefaultTheme.secondaryText)
             }
             if store.customFamilies.isEmpty {
-                Text("No theme of your own yet: import one from tweakcn or from a file (docs/themes/homeserve.json is ready).")
+                Text("No theme of your own yet: import one from tweakcn or from a file (docs/themes/acme.json is ready).")
                     .themeFont(size: 11)
                     .foregroundStyle(DefaultTheme.mutedText)
             } else {

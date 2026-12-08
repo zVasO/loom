@@ -153,7 +153,7 @@
 
   // MARK: - Board search
 
-  /** "HomeServe – Wéb" → "homeserve – web": case and accents never matter. */
+  /** "Bluebird – Wéb" → "bluebird – web": case and accents never matter. */
   /** @param {string} text */
   function normalize(text) {
     return text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
