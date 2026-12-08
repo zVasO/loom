@@ -23,7 +23,7 @@
   "experts": [{"id": "E1", "name": "Analyste", "domain": "Besoin", "color": "#0D6E74"}, {"id": "E2", "name": "Expert PHP", "domain": "PHP", "color": "#4F5B93"}],
   "connectors": [{"id": "C1", "name": "Atlassian (Claude Code)"}],
   "skills": [{"name": "php-standards", "description": "House rules", "scope": "global"}],
-  "themes": ["Loom", "HomeServe"],
+  "themes": ["Loom", "Acme"],
   "templates": [{"id": "pr-review", "name": "Rapport de review de PR"}, {"id": "generic", "name": "Rapport générique"}],
   "issues": [{"nodeID": "php", "severity": "warning", "message": "No skill."}],
   "estimate": {"runs": 5, "lowUSD": 0.4, "highUSD": 2.1},

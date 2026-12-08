@@ -1,7 +1,7 @@
 {
-  "name": "HomeServe",
-  "lightName": "HomeServe",
-  "darkName": "HomeServe Nuit",
+  "name": "Acme",
+  "lightName": "Acme",
+  "darkName": "Acme Nuit",
   "light": {
     "background": "#FFFFFF",
     "contentBackground": "#FFF3E5",

@@ -3,7 +3,7 @@ import Foundation
 @testable import LoomUI
 
 // A theme's document style (ADR-0017) travels with the family on disk, and
-// the HomeServe theme shipped in docs/ stays a theme Loom can import.
+// the example Acme theme shipped in docs/ stays a theme Loom can import.
 @Suite("Theme document style")
 struct ThemeDocumentTests {
 
@@ -21,13 +21,13 @@ struct ThemeDocumentTests {
         #expect(!style.isEmpty)
     }
 
-    @Test("docs/themes/homeserve.json is a Loom theme with the brand's roles")
-    func homeServe() throws {
+    @Test("docs/themes/acme.json is a Loom theme with the brand's roles")
+    func acme() throws {
         let url = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-            .appendingPathComponent("docs/themes/homeserve.json")
+            .appendingPathComponent("docs/themes/acme.json")
         let family = try JSONDecoder().decode(ThemeFamily.self, from: Data(contentsOf: url))
-        #expect(family.name == "HomeServe")
+        #expect(family.name == "Acme")
         #expect(family.light.groupHeader == "#E22C22", "the coral accent")
         #expect(family.light.accent == "#0D6E74", "teal: links, buttons, focus")
         #expect(family.light.contentBackground == "#FFF3E5", "the cream band")

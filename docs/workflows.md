@@ -136,7 +136,7 @@ Un workflow importé peut apporter son orchestrateur avec l'expert qui le tient 
 
 Un fichier HTML autonome dans le dossier du run, animé (apparitions, compteurs, frise ; `prefers-reduced-motion` respecté). Le gabarit « Rapport de review de PR » cherche les champs par leur nom, quel que soit le nom des étapes : `intent`, `readingOrder`, `ticketCriteria`, `risks`, `questions`, et la réponse consolidée qui porte `verdict` et `findings` (avec `summary`, `stable`, `dropped`, `changes`). Les réponses avec `findings` mais sans verdict sont les experts. Le gabarit « générique » montre chaque étape.
 
-Il porte **un thème de Loom** : couleurs par rôle (accent → liens et boutons ; couleur des en-têtes de groupe → accent de marque ; fond du contenu → bandeau et pied de page ; danger / « à toi » / « idle » → bloquant / à corriger / OK), polices, rayon et logo pris dans le volet « Reports » du thème (Réglages › Theme). Le thème HomeServe est prêt : **Import a theme file…** → `docs/themes/homeserve.json`, puis y coller le logo SVG.
+Il porte **un thème de Loom** : couleurs par rôle (accent → liens et boutons ; couleur des en-têtes de groupe → accent de marque ; fond du contenu → bandeau et pied de page ; danger / « à toi » / « idle » → bloquant / à corriger / OK), polices, rayon et logo pris dans le volet « Reports » du thème (Réglages › Theme). Un thème d’exemple (Acme) est prêt : **Import a theme file…** → `docs/themes/acme.json`, puis y coller le logo SVG.
 
 ## Le format
 
